@@ -1,0 +1,22 @@
+{
+  "name": "adetx",
+  "displayName": "ADeT X",
+  "version": "1.0.0",
+  "description": "Author and review structured Jiku specifications, resolve web review comments, and manage project issues, milestones, ADRs, and meeting minutes in ADeT X.",
+  "author": {
+    "name": "Accel Hack Inc.",
+    "email": "adet@accelhack.com",
+    "url": "https://web.adetx.cloud"
+  },
+  "homepage": "https://web.adetx.cloud/mcp-guide",
+  "repository": "https://github.com/Accel-Hack/adetx-plugins",
+  "license": "MIT",
+  "keywords": [
+    "adetx",
+    "specifications",
+    "jiku",
+    "review",
+    "issues",
+    "mcp"
+  ]
+}

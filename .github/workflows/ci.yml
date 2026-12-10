@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*.*.*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.3"
+
+      - name: Build OpenAI ZIP, validate Claude & OpenAI packages, and run tests
+        run: bun run check
+
+      - name: Upload verified OpenAI plugin ZIP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: adetx-openai-plugin-zip
+          path: dist/adetx-openai-plugin.zip
+          if-no-files-found: error
+          retention-days: 30
