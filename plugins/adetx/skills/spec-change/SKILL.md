@@ -17,7 +17,7 @@ Follow ADeT X's branch-and-review workflow whenever creating or modifying specif
    - For existing pages, call `get_spec_bundle` (or `get_branch` if continuing an existing branch) to read the current Jiku source, related specs, project constitution, glossary, and `page_version`.
    - Before modifying a widely referenced page, optionally call `get_impact_graph` to inspect dependent specifications.
 2. **Validate before committing**
-   - Validate full Jiku drafts with `validate_spec_jiku` to catch syntax errors, broken `spec://<spec_key>#<block_id>` links, missing uploaded images, missing recommended fields, and invisible characters.
+   - Validate full Jiku drafts with `validate_spec_jiku` to catch syntax errors, broken `spec://<spec_key>#<block_id>` or `ref://<reference_key>` links, missing uploaded images, missing recommended fields, and invisible characters.
    - Confirm before calling `upload_spec_asset` if an asset with the same filename already exists under the target `spec_key` (uploading overwrites without history).
 3. **Create or select a branch and stage changes**
    - Call `create_branch` for new work (pass `issue_ids` when implementing decided issues so issue statuses advance automatically on submission and approval).
@@ -33,5 +33,5 @@ Follow ADeT X's branch-and-review workflow whenever creating or modifying specif
 
 ## Safety rules
 
-- Ask the user for explicit confirmation before calling destructive tools (`delete_branch`, `delete_spec_group`, or overwriting an existing asset via `upload_spec_asset`), naming the exact `branch_id`, `group_key`, or `spec_key` / filename first.
+- Ask the user for explicit confirmation before calling destructive tools (`delete_branch`, `delete_spec_group`, `delete_reference`, or overwriting an existing asset via `upload_spec_asset`), naming the exact `branch_id`, `group_key`, `reference_key`, or `spec_key` / filename first.
 - Preserve stable block IDs (`#block_id`) so incoming `spec://` references stay intact across edits.

@@ -108,7 +108,7 @@ Prepare a dedicated demo account in production (`https://adetx.cloud`) before su
 
 ---
 
-## 4. `destructiveHint: true` Tool Justifications (All 9 Tools)
+## 4. `destructiveHint: true` Tool Justifications (All 10 Tools)
 
 All remaining read-only and non-destructive tools explicitly declare `readOnlyHint`, `destructiveHint`, `idempotentHint`, and `openWorldHint` (`openWorldHint: false` because all operations are scoped strictly to the authenticated user's ADeT X workspace).
 
@@ -121,6 +121,7 @@ All remaining read-only and non-destructive tools explicitly declare `readOnlyHi
 | `delete_issue_reference` | `destructiveHint: true`, `idempotentHint: false` | Permanently deletes an attached reference material, all stored file revisions, and worksheet citations. Restricted to workspace Admins and rejected on `closed` issues. |
 | `delete_milestone` | `destructiveHint: true`, `idempotentHint: false` | Deletes a milestone while preserving all assigned issues (issues become unassigned). Restricted to workspace Admins only. |
 | `delete_minutes` | `destructiveHint: true`, `idempotentHint: false` | Deletes a meeting minute record and its structured items/spec links (created issues and spec branches are preserved). Restricted to workspace Admins only. |
+| `delete_reference` | `destructiveHint: true`, `idempotentHint: false` | Permanently deletes a project-level external reference material (`ref://`) and all stored file revisions and history. Restricted to workspace Admins only (hidden from `tools/list` on single-project non-Admin connections) and blocked with HTTP 409 whenever cited by any `main` or unapproved branch specification. |
 | `upload_spec_asset` | `destructiveHint: true`, `idempotentHint: true` | Uploads an image for specification `image` blocks to R2 attachment storage. Marked `destructiveHint: true` because uploading an asset with an existing filename under the same `spec_key` overwrites the file without version history. |
 | `set_issue_specs` | `destructiveHint: true`, `idempotentHint: true` | When `specs` is supplied, replaces the entire array of specification links on an issue (and clears all links if given an empty array). Incremental `add_specs` / `remove_spec_keys` parameters are available for non-destructive edits. |
 
