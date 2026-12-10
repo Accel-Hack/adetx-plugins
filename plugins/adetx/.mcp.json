@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "adetx": {
+      "type": "http",
+      "url": "https://adetx.cloud/mcp"
+    }
+  }
+}

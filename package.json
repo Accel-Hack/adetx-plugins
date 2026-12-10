@@ -1,0 +1,11 @@
+{
+  "name": "adetx-plugins",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build:openai": "bun scripts/build-openai-zip.ts",
+    "validate": "bun scripts/validate.ts",
+    "test": "bun test scripts/",
+    "check": "bun run build:openai && bun run validate && bun run test"
+  }
+}

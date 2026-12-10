@@ -1,0 +1,14 @@
+{
+  "name": "adetx-plugins",
+  "description": "Official plugins for ADeT X specification and issue management",
+  "owner": {
+    "name": "Accel Hack Inc."
+  },
+  "plugins": [
+    {
+      "name": "adetx",
+      "source": "./plugins/adetx",
+      "description": "Author and review structured Jiku specifications, resolve web review comments, and manage project issues, milestones, ADRs, and meeting minutes in ADeT X."
+    }
+  ]
+}

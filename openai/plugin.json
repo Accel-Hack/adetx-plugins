@@ -1,0 +1,54 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "adetx",
+  "version": "1.0.0",
+  "description": "Author and review structured Jiku specifications, resolve review comments, and manage issues, milestones, ADRs, and meeting minutes in ADeT X.",
+  "author": {
+    "name": "Accel Hack Inc.",
+    "email": "adet@accelhack.com",
+    "url": "https://web.adetx.cloud"
+  },
+  "homepage": "https://web.adetx.cloud/mcp-guide",
+  "repository": "https://github.com/Accel-Hack/adetx-plugins",
+  "license": "MIT",
+  "keywords": [
+    "adetx",
+    "specifications",
+    "jiku",
+    "review",
+    "issues",
+    "mcp"
+  ],
+  "extensions": {
+    "com.openai": {
+      "onboardingSkill": "./skills/onboarding/SKILL.md",
+      "interface": {
+        "displayName": "ADeT X",
+        "shortDescription": "Spec & issue management",
+        "longDescription": "ADeT X connects your workspace to structured Jiku specifications, branch-based approval reviews, issue tracking, milestones, architectural decision records (ADRs), and meeting minutes.\n\nRead project specifications together with referenced specs, project constitution, and glossary; validate Jiku drafts before committing; stage edits safely on working branches for web review and Admin approval; resolve web reviewer comments atomically; import OpenAPI 3.x, SQL DDL, and Markdown into Jiku drafts; analyze dependency impact graphs; and triage issues and meeting minutes linked directly to specification branches.",
+        "developerName": "Accel Hack Inc.",
+        "category": "Developer Tools",
+        "capabilities": [
+          "Search and read structured Jiku specifications with references, constitution, and glossary",
+          "Validate Jiku drafts and stage specification changes on working branches for web approval",
+          "Fetch open web review comments and resolve them atomically with specification fixes",
+          "Manage issues, design decisions, milestones, and meeting minutes linked to spec branches",
+          "Import OpenAPI 3.x, SQL DDL, and Markdown into Jiku drafts and analyze impact graphs"
+        ],
+        "websiteURL": "https://web.adetx.cloud",
+        "privacyPolicyURL": "https://web.adetx.cloud/privacy",
+        "termsOfServiceURL": "https://web.adetx.cloud/terms",
+        "supportURL": "https://web.adetx.cloud/mcp-guide",
+        "defaultPrompt": [
+          "Summarize my connected ADeT X project, specifications, open branches, and unresolved review comments.",
+          "Create a working branch in ADeT X, validate a Jiku specification draft, and stage it for web review.",
+          "Review open issues and meeting minutes in ADeT X, then suggest next actions and spec updates."
+        ],
+        "brandColor": "#2351EE",
+        "brandColorDark": "#00ADEB",
+        "composerIcon": "./assets/icon.png",
+        "logo": "./assets/logo.png"
+      }
+    }
+  }
+}
