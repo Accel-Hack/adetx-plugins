@@ -13,7 +13,7 @@ jobs:
   validate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: oven-sh/setup-bun@v2
         with:
@@ -26,7 +26,7 @@ jobs:
         run: sha256sum dist/adetx-openai-plugin.zip > dist/adetx-openai-plugin.zip.sha256
 
       - name: Upload verified OpenAI plugin ZIP artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: adetx-openai-plugin-zip
           path: |
@@ -42,7 +42,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: adetx-openai-plugin-zip
           path: dist
@@ -52,10 +52,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/adetx-openai-plugin.zip dist/adetx-openai-plugin.zip.sha256 --clobber
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" dist/adetx-openai-plugin.zip dist/adetx-openai-plugin.zip.sha256 --clobber
           else
-            gh release create "$TAG" dist/adetx-openai-plugin.zip dist/adetx-openai-plugin.zip.sha256 \
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" dist/adetx-openai-plugin.zip dist/adetx-openai-plugin.zip.sha256 \
               --title "ADeT X Official Plugins $TAG" \
               --generate-notes
           fi
