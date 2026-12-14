@@ -10,7 +10,7 @@ This document holds the ready-to-paste materials required to submit the **ADeT X
 
 - **Display Name**: `ADeT X`
 - **Package Name**: `adetx`
-- **Version**: `1.0.0`
+- **Version**: `1.1.0`
 - **Publisher / Developer Name**: `Accel Hack Inc.`
 - **Production Remote MCP URL**: `https://adetx.cloud/mcp`
 - **OAuth Authorization URL**: `https://adetx.cloud/api/oauth/authorize`
@@ -25,10 +25,10 @@ This document holds the ready-to-paste materials required to submit the **ADeT X
 - **Support Contact**: `adet@accelhack.com`
 - **Public Plugin Repository**: `https://github.com/Accel-Hack/adetx-plugins`
 
-### Release Notes (`1.0.0`)
+### Release Notes (`1.1.0`)
 
 ```text
-Initial public release of the ADeT X official plugin. Connects to the production ADeT X remote MCP server (https://adetx.cloud/mcp) over OAuth 2.1 + PKCE and bundles five workflow skills for project onboarding, branch-based Jiku specification authoring, atomic web review comment resolution, issue/milestone/meeting-minute management, and OpenAPI/DDL/Markdown specification import and impact analysis.
+Adds the Verified Development Methodology to the ADeT X official plugin. Connects to the production ADeT X remote MCP server (https://adetx.cloud/mcp) over OAuth 2.1 + PKCE and bundles eight provider-neutral skills covering project onboarding, grill-driven prototype discovery (spec-grill), code/BDD-first Jiku extraction (spec-from-code), deterministic logic/drift verification and evidence recording (spec-verify), branch-based Jiku authoring (spec-change), atomic web review comment resolution (review-fix), issue/milestone/meeting-minute management (issue-workflow), and schema import & impact analysis (spec-analysis).
 ```
 
 ---
