@@ -1,8 +1,8 @@
 {
   "name": "adetx",
   "displayName": "ADeT X",
-  "version": "1.0.0",
-  "description": "Author and review structured Jiku specifications, resolve web review comments, and manage project issues, milestones, ADRs, and meeting minutes in ADeT X.",
+  "version": "1.1.0",
+  "description": "Verified development methodology for ADeT X: grill-driven prototyping, code-first Jiku extraction, deterministic logic & drift verification, behavioral diff review, and issue/ADR workflows.",
   "author": {
     "name": "Accel Hack Inc.",
     "email": "adet@accelhack.com",
@@ -15,6 +15,8 @@
     "adetx",
     "specifications",
     "jiku",
+    "verification",
+    "bdd",
     "review",
     "issues",
     "mcp"

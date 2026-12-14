@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "adetx",
-  "version": "1.0.0",
-  "description": "Author and review structured Jiku specifications, resolve review comments, and manage issues, milestones, ADRs, and meeting minutes in ADeT X.",
+  "version": "1.1.0",
+  "description": "Verified development methodology for ADeT X: grill-driven prototyping, code-first Jiku extraction, deterministic logic verification, behavioral diff review, and issue/ADR workflows.",
   "author": {
     "name": "Accel Hack Inc.",
     "email": "adet@accelhack.com",
@@ -15,6 +15,8 @@
     "adetx",
     "specifications",
     "jiku",
+    "verification",
+    "bdd",
     "review",
     "issues",
     "mcp"
@@ -24,16 +26,17 @@
       "onboardingSkill": "./skills/onboarding/SKILL.md",
       "interface": {
         "displayName": "ADeT X",
-        "shortDescription": "Spec & issue management",
-        "longDescription": "ADeT X connects your workspace to structured Jiku specifications, branch-based approval reviews, issue tracking, milestones, architectural decision records (ADRs), and meeting minutes.\n\nRead project specifications together with referenced specs, project constitution, and glossary; validate Jiku drafts before committing; stage edits safely on working branches for web review and Admin approval; resolve web reviewer comments atomically; import OpenAPI 3.x, SQL DDL, and Markdown into Jiku drafts; analyze dependency impact graphs; and triage issues and meeting minutes linked directly to specification branches.",
+        "shortDescription": "Verified spec & issue workflow",
+        "longDescription": "ADeT X connects your workspace to structured Jiku specifications, deterministic logic verification, branch-based approval reviews, issue tracking, milestones, architectural decision records (ADRs), and meeting minutes.\n\nFollow the bundled Verified Development Methodology: grill ambiguous requirements with interactive prototypes (spec-grill) or extract specs from working code and BDD tests (spec-from-code); run 0-token deterministic logic checks, behavioral diffs, BDD test-oracle exports, and code:// drift checks (spec-verify); stage verified edits on working branches with recorded evidence for Admin approval; resolve web reviewer comments atomically; and triage issues and meeting minutes linked directly to specification branches.",
         "developerName": "Accel Hack Inc.",
         "category": "Developer Tools",
         "capabilities": [
-          "Search and read structured Jiku specifications with references, constitution, and glossary",
-          "Validate Jiku drafts and stage specification changes on working branches for web approval",
-          "Fetch open web review comments and resolve them atomically with specification fixes",
-          "Manage issues, design decisions, milestones, and meeting minutes linked to spec branches",
-          "Import OpenAPI 3.x, SQL DDL, and Markdown into Jiku drafts and analyze impact graphs"
+          "Grill ambiguous requirements with interactive prototypes and ADRs before staging specs",
+          "Extract Jiku specifications from code prototypes, BDD tests, OpenAPI, SQL DDL, or Markdown",
+          "Run deterministic logic verification, behavioral diff review, BDD test-oracle export, and code drift checks",
+          "Record structured verification evidence and stage specification changes on branches for Admin approval",
+          "Fetch open web review comments and resolve them atomically with re-verified specification fixes",
+          "Manage issues, design decisions, milestones, and meeting minutes linked to spec branches"
         ],
         "websiteURL": "https://web.adetx.cloud",
         "privacyPolicyURL": "https://web.adetx.cloud/privacy",
@@ -41,8 +44,8 @@
         "supportURL": "https://web.adetx.cloud/mcp-guide",
         "defaultPrompt": [
           "Summarize my connected ADeT X project, specifications, open branches, and unresolved review comments.",
-          "Create a working branch in ADeT X, validate a Jiku specification draft, and stage it for web review.",
-          "Review open issues and meeting minutes in ADeT X, then suggest next actions and spec updates."
+          "Grill me on a new feature requirement, compare prototype options, validate the Jiku logic, and stage it on a branch.",
+          "Verify my specification branch against deterministic logic checks, behavioral diffs, and code references before review."
         ],
         "brandColor": "#2351EE",
         "brandColorDark": "#00ADEB",

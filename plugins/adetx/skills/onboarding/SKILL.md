@@ -1,9 +1,9 @@
 ---
 name: onboarding
-description: Inspect the connected ADeT X project, workspace permissions, enabled modules, existing specifications, open branches, review comments, and issues. Use when connecting to ADeT X for the first time, switching projects, or orienting before starting work.
+description: Inspect the connected ADeT X project, workspace permissions, enabled modules, existing specifications, open branches, review comments, and issues, then recommend the right Verified Development workflow. Use when connecting to ADeT X for the first time, switching projects, or orienting before starting work.
 ---
 
-Orient to the connected ADeT X project before making any specification or issue changes.
+Orient to the connected ADeT X project and choose the right empirical development workflow before making any specification or issue changes.
 
 ## Workflow
 
@@ -19,7 +19,14 @@ Orient to the connected ADeT X project before making any specification or issue 
    - Project name, role, and active vs. inactive modules.
    - Specification groups, key pages, open branches, and unresolved review comments.
    - Open issues, milestones, and recent decisions (when `issues` is active).
-   - Recommended next actions tailored to the user's role.
+   - Recommended next skill from the **Verified Development Methodology** tailored to the user's goal:
+     - Ambiguous idea or competing design options → `spec-grill` (interview + interactive prototype comparison + ADR).
+     - Starting from working code or BDD tests → `spec-from-code` (deterministic extraction without double authoring).
+     - Editing a well-defined specification → `spec-change` (branch staging + validation).
+     - Checking logic, behavioral diff, test oracles, code drift, and attaching proof before review → `spec-verify`.
+     - Resolving web reviewer comments → `review-fix`.
+     - Triaging issues, milestones, and meeting minutes → `issue-workflow`.
+     - Importing OpenAPI/DDL/Markdown, inspecting impact graphs, or auditing project health → `spec-analysis`.
 
 ## Notes
 
