@@ -13,7 +13,7 @@ Beyond exposing ADeT X tools, this plugin bundles the **Verified Development Met
   - `spec-from-code`: Reverse-extract Jiku specification drafts from working TypeScript/JavaScript prototypes, BDD tests, OpenAPI specs, or SQL DDL via `draft-from-code` / `import_spec_draft` without double authoring.
   - `spec-change`: Read specification context, validate Jiku syntax and deterministic logic, stage changes on a working branch, resolve `main` conflicts, and submit for web review.
   - `spec-verify`: Run 0-token deterministic logic checks (`validate_spec_jiku` / `adetx verify`), inspect Behavioral Diffs (`adetx diff`), export BDD test oracles (`adetx export-cases`), detect `code://` contract drift, and attach structured Verification Evidence (`record_verification_evidence`) to the branch.
-  - `review-fix`: Fetch open block-level review comments from the web viewer, update and re-verify the specification on a branch, and resolve addressed comments atomically.
+  - `review-fix`: Fetch open review comments (`get_open_comments`), reply or post new block/branch comments (`add_review_comment`), update and re-verify specifications on a branch, and resolve comments atomically or standalone (`resolve_review_comment`).
   - `issue-workflow`: Triage issues and meeting minutes, run grill-driven exploration on ambiguous topics, confirm design decisions (`spec_ready`), link verified specification branches, and manage milestones.
   - `spec-analysis`: Convert OpenAPI 3.x, SQL DDL, or Markdown into Jiku specification drafts, inspect upstream and downstream impact graphs, and audit project specification health and deterministic logic warnings.
 

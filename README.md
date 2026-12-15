@@ -47,7 +47,7 @@ Rather than stopping at tool usage instructions, the bundled skills guide teams 
 | `spec-from-code` | Code / BDD First | Reverse-extract validated Jiku specification drafts from working code prototypes, BDD tests, OpenAPI specs, or SQL DDL (`draft-from-code` / `import_spec_draft`) without double authoring. |
 | `spec-change` | Author & Stage | Read specification bundles, validate Jiku syntax and deterministic logic, stage changes on a working branch, resolve `main` conflicts, and submit for web approval. |
 | `spec-verify` | Verify & Prove | Run 0-token logic checks (`validate_spec_jiku` / `adetx verify`), review Behavioral Diffs (`adetx diff`), export BDD test oracles (`adetx export-cases`), detect `code://` contract drift, and record Verification Evidence (`record_verification_evidence`). |
-| `review-fix` | Review Loop | Fetch open web review comments (`get_open_comments`), apply and re-verify targeted block fixes, refresh evidence, and resolve addressed comments atomically. |
+| `review-fix` | Review Loop | Fetch open web review comments (`get_open_comments`), reply or post comments (`add_review_comment`), apply and re-verify targeted block fixes, refresh evidence, and resolve comments atomically (`resolve_comment_ids`) or standalone (`resolve_review_comment`). |
 | `issue-workflow` | Decide & Track | Triage issues, milestones, design decisions (`spec_ready`), and meeting minutes, and link them to verified specification branches. |
 | `spec-analysis` | Import & Audit | Import OpenAPI 3.x, SQL DDL, or Markdown into Jiku drafts, inspect impact graphs, and audit project specification health and deterministic logic warnings. |
 
