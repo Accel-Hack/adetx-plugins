@@ -29,7 +29,7 @@ Address web review feedback cleanly so specification edits, review discussions, 
    - **To reply or post new comments**: call `add_review_comment`:
      - Reply to an existing branch/change-request thread with `parent_id` (works on any non-deleted branch, whether or not a change request exists).
      - Post a new comment on any non-deleted branch/change request with `branch_id` (add `spec_key` + `block_id` to anchor to a changed block on that branch).
-     - Post a new official specification block comment with `spec_key` + `block_id` (omit `branch_id`, or pass `main:<project_id>`).
+     - Post a new official specification block comment with `spec_key` + `block_id` (omit `branch_id`; passing the initial virtual `main:<project_id>` before any default-branch switch also routes to the official spec block).
    - **When no specification edit is needed**: optionally reply via `add_review_comment`, then call `resolve_review_comment` (`comment_id`, default `status: "resolved"`, or `status: "open"` to reopen) to update the comment state standalone without touching the spec.
 5. **Refresh verification evidence and resubmit if needed**
    - If logic, contracts, or tests were updated, re-run `spec-verify` (including `record_verification_evidence`) so the latest branch revision carries fresh empirical proof.
