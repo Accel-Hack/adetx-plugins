@@ -14,7 +14,7 @@ Analyze specification structure, dependencies, and deterministic quality health 
 ### 1. Import existing OpenAPI, SQL DDL, or Markdown into Jiku
 1. Call `import_spec_draft` with the source format (`openapi`, `sql`, or `markdown`), input text, target `spec_key`, and (for multi-file Markdown imports) `link_map` to map relative links to `spec_key` values.
    - If the source of truth is a working TypeScript/JavaScript prototype or BDD test suite rather than OpenAPI/SQL/Markdown, use `spec-from-code` (`draft-from-code`) instead.
-2. Review the generated Jiku draft, enrich domain rationale or constraints as requested by the user, and run `validate_spec_jiku` to confirm zero syntax, reference, or deterministic logic errors (`logic_checks`).
+2. Review the generated Jiku draft, enrich domain rationale or constraints following `spec-authoring`, and run `validate_spec_jiku` to confirm zero syntax, reference, or deterministic logic errors (`logic_checks`).
 3. If the user wants to save the draft to ADeT X, switch to `spec-change` and `spec-verify` (`create_branch` -> `add_change` -> `record_verification_evidence` -> `submit_for_review`), and place an index page in the leading specification group when onboarding a multi-page documentation set.
 
 ### 2. Assess change impact before editing

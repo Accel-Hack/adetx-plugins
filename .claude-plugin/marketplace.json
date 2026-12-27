@@ -8,7 +8,7 @@
     {
       "name": "adetx",
       "source": "./plugins/adetx",
-      "description": "Verified development methodology for ADeT X: grill-driven prototyping, code-first Jiku extraction, deterministic logic & drift verification, behavioral diff review, and issue/ADR workflows."
+      "description": "Verified development methodology for ADeT X: issue-to-decision worksheets & prototypes, structured Jiku spec authoring, code-first extraction, deterministic logic & readiness verification, and branch review workflows."
     }
   ]
 }
