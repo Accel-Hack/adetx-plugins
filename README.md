@@ -6,7 +6,7 @@ This repository maintains a single source of truth for provider-neutral **Verifi
 
 Rather than stopping at tool usage instructions, the bundled skills guide teams and AI agents through an empirical development loop:
 
-> **Grill / Prototype** (`spec-grill`) or **Code / BDD First** (`spec-from-code`) → **0-Token Deterministic Logic & Drift Verification** (`spec-verify`) → **Behavioral Diff & Evidence Review** (`spec-change` / `review-fix`) → **Admin Web Approval**
+> **Issue & Decision** (`issue-workflow` / `spec-grill`) → **Structured Spec Authoring** (`spec-authoring`) or **Code / BDD Extraction** (`spec-from-code`) → **Branch Staging** (`spec-change`) → **0-Token Logic, Readiness & Drift Verification** (`spec-verify`) → **Review Fix & Admin Web Approval** (`review-fix`)
 
 ## Repository Structure
 
@@ -18,14 +18,15 @@ Rather than stopping at tool usage instructions, the bundled skills guide teams 
 │   ├── .mcp.json                     # Points to https://adetx.cloud/mcp (OAuth 2.1 + PKCE)
 │   ├── README.md
 │   ├── LICENSE
-│   └── skills/                       # Single source of truth (SSOT) provider-neutral skills
+│   └── skills/                       # Single source of truth (SSOT) provider-neutral Agent Skills
 │       ├── onboarding/SKILL.md
+│       ├── issue-workflow/SKILL.md
 │       ├── spec-grill/SKILL.md
+│       ├── spec-authoring/SKILL.md
 │       ├── spec-from-code/SKILL.md
 │       ├── spec-change/SKILL.md
 │       ├── spec-verify/SKILL.md
 │       ├── review-fix/SKILL.md
-│       ├── issue-workflow/SKILL.md
 │       └── spec-analysis/SKILL.md
 ├── openai/                           # OpenAI ChatGPT / Codex Agent Plugins 1.0 manifest & assets
 │   ├── plugin.json
@@ -43,13 +44,14 @@ Rather than stopping at tool usage instructions, the bundled skills guide teams 
 | Skill | Phase | Purpose |
 | --- | --- | --- |
 | `onboarding` | Orient | Inspect the connected ADeT X project, role, active modules (`specs` / `issues`), specifications, branches, open review comments, and issues, and pick the right workflow. |
-| `spec-grill` | Discover & Prototype | Grill ambiguous requirements via focused interviews, compare concrete prototypes (`compare`, `screen_layout`, `html`, `state_transitions`, `decision_table`), and record ADRs (`decision_record`) before staging. |
+| `issue-workflow` | Issue & Decide | Drive decisions from issues and meeting minutes—capture structured worksheets and interactive A/B prototypes (`upsert_issue_sheet`), confirm `spec_ready` / `wont_do`, promote to `spec-authoring`, and track milestones. |
+| `spec-grill` | Discover & Prototype | Grill ambiguous requirements (max 3 questions per round with Option A / B trade-offs), build issue worksheets or interactive HTML Artifact prototypes (`window.adetx`), and lock in ADRs (`decision_record`). |
+| `spec-authoring` | Author & Structure | Design page hierarchy (`spec_key`, `group_key`, `parent_key`), select among ADeT X's 40 structured block types over prose walls, look up targeted schemas (`get_spec_schema`), preserve immutable `#block_id` anchors, and turn confirmed decisions into Jiku specs. |
 | `spec-from-code` | Code / BDD First | Reverse-extract validated Jiku specification drafts from working code prototypes, BDD tests, OpenAPI specs, or SQL DDL (`draft-from-code` / `import_spec_draft`) without double authoring. |
-| `spec-change` | Author & Stage | Read specification bundles, validate Jiku syntax and deterministic logic, stage changes on a working branch, resolve `main` conflicts, and submit for web approval. |
-| `spec-verify` | Verify & Prove | Run 0-token logic checks (`validate_spec_jiku` / `adetx verify`), review Behavioral Diffs (`adetx diff`), export BDD test oracles (`adetx export-cases`), detect `code://` contract drift, and record Verification Evidence (`record_verification_evidence`). |
+| `spec-change` | Stage & Submit | Stage validated Jiku pages on working branches (`add_change` / `patch_spec` / `update_spec_status`), follow dependency-ordered `split_plan` batches, resolve `main` conflicts, and submit for web approval. |
+| `spec-verify` | Verify & Prove | Run 0-token logic checks (`validate_spec_jiku` / `adetx verify`), pre-code readiness diagnosis (`get_spec_readiness`), Behavioral Diffs (`adetx diff`), BDD test-oracle export (`adetx export-cases`), First-Commit Handoff Packs (`get_handoff_pack`), `code://` drift checks, and Verification Evidence (`record_verification_evidence`). |
 | `review-fix` | Review Loop | Fetch open web review comments (`get_open_comments`), apply and re-verify targeted block fixes, refresh evidence, and resolve addressed comments atomically. |
-| `issue-workflow` | Decide & Track | Triage issues, milestones, design decisions (`spec_ready`), and meeting minutes, and link them to verified specification branches. |
-| `spec-analysis` | Import & Audit | Import OpenAPI 3.x, SQL DDL, or Markdown into Jiku drafts, inspect impact graphs, and audit project specification health and deterministic logic warnings. |
+| `spec-analysis` | Import & Audit | Import OpenAPI 3.x, SQL DDL, or Markdown into Jiku drafts, inspect impact graphs, audit project specification health, and manage external `ref://` references. |
 
 ## Install & Test
 
@@ -78,6 +80,10 @@ bun run check
 ```
 
 This generates `dist/adetx-openai-plugin.zip` and verifies every Claude and OpenAI directory requirement. See [`openai/REVIEW_CHECKLIST.md`](openai/REVIEW_CHECKLIST.md) for the complete portal submission checklist, domain verification (`/.well-known/openai-apps-challenge`), 5 positive + 3 negative test cases, destructive tool justifications, and demo video outline.
+
+### Standalone Agent Skills (Any Agent Workspace)
+
+Because every skill under `plugins/adetx/skills/*/SKILL.md` is strictly provider-neutral, you can also distribute or install individual skills (such as `issue-workflow`, `spec-grill`, and `spec-authoring`) directly into any Agent Skills-compatible workspace (for example `.claude/skills/`, `.cursor/skills/`, `.agents/skills/`, or `.gemini/skills/`) alongside your ADeT X MCP connection (`https://adetx.cloud/mcp`).
 
 ## Links & Support
 

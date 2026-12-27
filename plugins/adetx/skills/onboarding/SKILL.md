@@ -20,13 +20,14 @@ Orient to the connected ADeT X project and choose the right empirical developmen
    - Specification groups, key pages, open branches, and unresolved review comments.
    - Open issues, milestones, and recent decisions (when `issues` is active).
    - Recommended next skill from the **Verified Development Methodology** tailored to the user's goal:
-     - Ambiguous idea or competing design options → `spec-grill` (interview + interactive prototype comparison + ADR).
+     - Starting from an issue, discussion, or meeting minutes to drive a design decision → `issue-workflow` (claim issue, structured worksheets & A/B prototypes, confirm `spec_ready` / `wont_do`, track milestones).
+     - Ambiguous idea or competing design trade-offs → `spec-grill` (focused interview + issue worksheets / interactive HTML Artifact prototypes + ADR).
+     - Designing and writing structured Jiku specifications (or promoting a confirmed decision into specs) → `spec-authoring` (page hierarchy, 40-block selection map, token-efficient schema lookup, quality rules).
      - Starting from working code or BDD tests → `spec-from-code` (deterministic extraction without double authoring).
-     - Editing a well-defined specification → `spec-change` (branch staging + validation).
-     - Checking logic, behavioral diff, test oracles, code drift, and attaching proof before review → `spec-verify`.
+     - Staging edits on a working branch, patching blocks, resolving `main` conflicts, or submitting for review → `spec-change`.
+     - Checking logic, readiness (`get_spec_readiness`), behavioral diff, test oracles, code drift, and attaching proof before review → `spec-verify`.
      - Resolving web reviewer comments → `review-fix`.
-     - Triaging issues, milestones, and meeting minutes → `issue-workflow`.
-     - Importing OpenAPI/DDL/Markdown, inspecting impact graphs, or auditing project health → `spec-analysis`.
+     - Importing OpenAPI/DDL/Markdown, inspecting impact graphs, or auditing project health and `ref://` references → `spec-analysis`.
 
 ## Notes
 

@@ -21,6 +21,7 @@ const EXPECTED_SKILLS = [
   "onboarding",
   "review-fix",
   "spec-analysis",
+  "spec-authoring",
   "spec-change",
   "spec-from-code",
   "spec-grill",
@@ -28,14 +29,14 @@ const EXPECTED_SKILLS = [
 ];
 
 describe("ADeT X official plugin validation", () => {
-  test("Claude plugin bundle passes all pre-submission checks and ships all 8 methodology skills", () => {
+  test("Claude plugin bundle passes all pre-submission checks and ships all 9 methodology skills", () => {
     const result = validateClaudePlugin();
     expect(result.errors).toEqual([]);
     const skills = readdirSync(join(CLAUDE_PLUGIN_DIR, "skills")).sort();
     expect(skills).toEqual(EXPECTED_SKILLS);
   });
 
-  test("OpenAI plugin ZIP builds cleanly, bundles all 8 skills, and passes all submission checks", () => {
+  test("OpenAI plugin ZIP builds cleanly, bundles all 9 skills, and passes all submission checks", () => {
     const tmp = mkdtempSync(join(tmpdir(), "adetx-openai-test-"));
     try {
       const stageDir = join(tmp, "stage");

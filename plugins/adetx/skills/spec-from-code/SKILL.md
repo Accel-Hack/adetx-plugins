@@ -22,6 +22,7 @@ Support code-first and BDD-first development cleanly: prove behavior in runnable
      - This deterministically extracts HTTP endpoints (`api_operation`), exported models (`field_definitions`), and BDD test scenarios (`acceptance_criteria`) linked via `code://` references.
    - For OpenAPI 3.x, SQL DDL, or Markdown inputs, call `import_spec_draft` (with `format: "openapi" | "sql" | "markdown"`).
 3. **Enrich with intent that code alone cannot capture**
+   - Follow `spec-authoring` conventions for page hierarchy, immutable `#block_id` slugs, and structured block selection.
    - Add business context, invariants, and rejected alternatives (`decision_record` / ADR).
    - Express complex branching rules as `decision_table`, lifecycles as `state_transitions`, and access rules as `permission_matrix` so they become machine-checkable.
    - Link related specifications (`spec://<spec_key>#<block_id>`), external reference materials (`ref://`), and exact source anchors (`code://<path>#L<start>-L<end>`).

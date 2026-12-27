@@ -10,7 +10,7 @@ This document holds the ready-to-paste materials required to submit the **ADeT X
 
 - **Display Name**: `ADeT X`
 - **Package Name**: `adetx`
-- **Version**: `1.1.0`
+- **Version**: `1.2.0`
 - **Publisher / Developer Name**: `Accel Hack Inc.`
 - **Production Remote MCP URL**: `https://adetx.cloud/mcp`
 - **OAuth Authorization URL**: `https://adetx.cloud/api/oauth/authorize`
@@ -25,10 +25,10 @@ This document holds the ready-to-paste materials required to submit the **ADeT X
 - **Support Contact**: `adet@accelhack.com`
 - **Public Plugin Repository**: `https://github.com/Accel-Hack/adetx-plugins`
 
-### Release Notes (`1.1.0`)
+### Release Notes (`1.2.0`)
 
 ```text
-Adds the Verified Development Methodology to the ADeT X official plugin. Connects to the production ADeT X remote MCP server (https://adetx.cloud/mcp) over OAuth 2.1 + PKCE and bundles eight provider-neutral skills covering project onboarding, grill-driven prototype discovery (spec-grill), code/BDD-first Jiku extraction (spec-from-code), deterministic logic/drift verification and evidence recording (spec-verify), branch-based Jiku authoring (spec-change), atomic web review comment resolution (review-fix), issue/milestone/meeting-minute management (issue-workflow), and schema import & impact analysis (spec-analysis).
+Adds the spec-authoring skill and deepens the end-to-end issue-to-decision-to-spec workflow in the ADeT X official plugin. Connects to the production ADeT X remote MCP server (https://adetx.cloud/mcp) over OAuth 2.1 + PKCE and bundles nine provider-neutral skills covering project onboarding, issue-driven decision making with structured worksheets and interactive A/B prototypes (issue-workflow, spec-grill), structured Jiku specification authoring across 40 block types (spec-authoring), code/BDD-first extraction (spec-from-code), safe branch staging and conflict resolution (spec-change), deterministic logic/readiness/drift verification and handoff packs (spec-verify), atomic web review comment resolution (review-fix), and schema import & impact analysis (spec-analysis).
 ```
 
 ---
