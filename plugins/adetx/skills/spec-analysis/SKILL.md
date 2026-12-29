@@ -23,7 +23,7 @@ Analyze specification structure, dependencies, and deterministic quality health 
 3. Call `get_spec_bundle` on affected specifications to verify contracts, constitution rules, and glossary definitions before proposing edits.
 
 ### 3. Audit project specification health
-1. Call `get_project_analytics` to review implementation progress, TODOs, unresolved questions, `missingFields`, broken `spec://` and `ref://` references, circular references, and `lintWarnings` (including logic issues such as `decision_table_conflict`, `state_unreachable_transition`, `acceptance_case_mismatch`, and oversized Markdown blocks that should be split with `patch_spec`).
+1. Call `get_project_analytics` to review implementation progress, TODOs, unresolved questions, `missingFields`, broken `spec://` references, circular references, and `lintWarnings` (including logic issues such as `decision_table_conflict`, `state_unreachable_transition`, `acceptance_case_mismatch`, and oversized Markdown blocks that should be split with `patch_spec`). Use `validate_spec_jiku` on individual pages when checking `ref://` reference validity.
 2. Call `list_references` with `attention_only: true` to find external reference materials whose latest revision has not yet been acknowledged by citing specifications (`stale`).
 3. If local `.jiku` files and a code repository are available, pair this audit with `spec-verify` (`node adetx.cjs verify <specs> --repo-root .`) to detect `code://` contract drift and cross-page acceptance mismatches.
 4. If the `issues` module is `active`, call `list_decisions` to review confirmed decisions, ADRs, and open questions across the project.

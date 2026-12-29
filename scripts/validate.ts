@@ -1,17 +1,27 @@
 import {
   existsSync,
   lstatSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
+  rmSync,
   statSync,
 } from "node:fs";
-import { extname, join, relative } from "node:path";
+import { tmpdir } from "node:os";
+import { extname, isAbsolute, join, relative, resolve } from "node:path";
 import {
   CLAUDE_PLUGIN_DIR,
+  collectReferencedOpenaiAssets,
+  OPENAI_SOURCE_DIR,
   OPENAI_STAGE_DIR,
   OPENAI_ZIP_PATH,
+  parseStrictRelativePluginPath,
   REPO_ROOT,
 } from "./build-openai-zip";
+
+const EXPECTED_OAUTH_SCOPES = ["project:read", "specs:read", "specs:stage"] as const;
+const SEMVER_PATTERN =
+  /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 
 const FORBIDDEN_SYSTEM_FILES = new Set([
   ".DS_Store",
@@ -60,6 +70,13 @@ export type ValidationResult = {
   warnings: string[];
 };
 
+function hasForbiddenSystemSegment(relPath: string): boolean {
+  return relPath
+    .split(/[\\/]/)
+    .filter(Boolean)
+    .some((part) => FORBIDDEN_SYSTEM_FILES.has(part));
+}
+
 function parseJsonFile(path: string, errors: string[]): Record<string, unknown> | null {
   if (!existsSync(path)) {
     errors.push(`Missing required JSON file: ${path}`);
@@ -87,6 +104,19 @@ function walkFiles(dir: string): string[] {
       results.push(...walkFiles(full));
     } else {
       results.push(full);
+    }
+  }
+  return results;
+}
+
+function walkDirs(dir: string): string[] {
+  const results: string[] = [];
+  for (const entry of readdirSync(dir)) {
+    const full = join(dir, entry);
+    const stat = lstatSync(full);
+    if (stat.isDirectory()) {
+      results.push(full);
+      results.push(...walkDirs(full));
     }
   }
   return results;
@@ -264,7 +294,10 @@ export function validateClaudePlugin(
       `Claude plugin name must be lowercase alphanumeric + hyphens (1..64 chars): ${pluginName}`,
     );
   }
-  if (typeof manifest?.version !== "string" || !/^\d+\.\d+\.\d+/.test(manifest.version)) {
+  if (
+    typeof manifest?.version !== "string" ||
+    !SEMVER_PATTERN.test(manifest.version)
+  ) {
     errors.push(`Claude plugin version must be semantic version: ${String(manifest?.version)}`);
   }
   if (typeof manifest?.description !== "string" || manifest.description.trim().length === 0) {
@@ -321,6 +354,12 @@ export function validateClaudePlugin(
   if (allFiles.length > 512) {
     errors.push(`Claude plugin exceeds 512 files limit (${allFiles.length})`);
   }
+  for (const dirPath of walkDirs(pluginDir)) {
+    const relDir = relative(pluginDir, dirPath);
+    if (hasForbiddenSystemSegment(relDir)) {
+      errors.push(`Forbidden system directory in Claude plugin folder: ${relDir}`);
+    }
+  }
   for (const filePath of allFiles) {
     const rel = relative(pluginDir, filePath);
     const lstat = lstatSync(filePath);
@@ -328,7 +367,7 @@ export function validateClaudePlugin(
       errors.push(`Symlinks are forbidden in Claude plugin folder: ${rel}`);
     }
     const base = rel.split(/[\\/]/).pop() ?? "";
-    if (FORBIDDEN_SYSTEM_FILES.has(base)) {
+    if (hasForbiddenSystemSegment(rel)) {
       errors.push(`Forbidden system file in Claude plugin folder: ${rel}`);
     }
     if (FORBIDDEN_LOCKFILES.has(base) || base === "package.json") {
@@ -355,13 +394,24 @@ export function validateClaudePlugin(
     );
     if (!entry) {
       errors.push(`Root .claude-plugin/marketplace.json missing entry matching plugin name "${pluginName}"`);
-    } else if (typeof entry.source === "string") {
-      if (entry.source.includes("..")) {
-        errors.push(`marketplace.json source must not contain "..": ${entry.source}`);
-      }
-      const resolvedSource = join(repoRoot, entry.source);
-      if (!existsSync(join(resolvedSource, ".claude-plugin", "plugin.json"))) {
-        errors.push(`marketplace.json source does not point to a valid plugin folder: ${entry.source}`);
+    } else {
+      const relSource = parseStrictRelativePluginPath(entry.source);
+      if (!relSource) {
+        errors.push(
+          `marketplace.json entry for "${pluginName}" must declare a valid ./-prefixed relative source path: ${String(entry.source)}`,
+        );
+      } else {
+        const resolvedSource = resolve(repoRoot, relSource);
+        if (!existsSync(join(resolvedSource, ".claude-plugin", "plugin.json"))) {
+          errors.push(
+            `marketplace.json source does not point to a valid plugin folder: ${String(entry.source)}`,
+          );
+        }
+        if (resolvedSource !== resolve(pluginDir)) {
+          errors.push(
+            `marketplace.json source (${String(entry.source)}) does not match validated plugin directory (${pluginDir})`,
+          );
+        }
       }
     }
   }
@@ -388,7 +438,7 @@ export function validateOpenaiPlugin(
     if (
       typeof manifest.version !== "string" ||
       manifest.version.length > 64 ||
-      !/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(manifest.version)
+      !SEMVER_PATTERN.test(manifest.version)
     ) {
       errors.push(`Invalid OpenAI semver version: ${String(manifest.version)}`);
     }
@@ -419,11 +469,19 @@ export function validateOpenaiPlugin(
       if ("apps" in openaiExt) {
         errors.push("Public OpenAI directory submissions must not include apps/.app.json references");
       }
-      if (typeof openaiExt.onboardingSkill === "string") {
-        if (!openaiExt.onboardingSkill.startsWith("./") || openaiExt.onboardingSkill.includes("..")) {
-          errors.push(`onboardingSkill must be a ./-prefixed relative path: ${openaiExt.onboardingSkill}`);
-        } else if (!existsSync(join(stageDir, openaiExt.onboardingSkill))) {
-          errors.push(`onboardingSkill target not found: ${openaiExt.onboardingSkill}`);
+      if (openaiExt.onboardingSkill !== undefined) {
+        const relSkill = parseStrictRelativePluginPath(openaiExt.onboardingSkill);
+        if (!relSkill) {
+          errors.push(
+            `onboardingSkill must be a ./-prefixed relative path without traversal: ${String(openaiExt.onboardingSkill)}`,
+          );
+        } else {
+          const full = join(stageDir, relSkill);
+          if (!existsSync(full) || lstatSync(full).isSymbolicLink() || !lstatSync(full).isFile()) {
+            errors.push(
+              `onboardingSkill target must be a regular file inside package: ${String(openaiExt.onboardingSkill)}`,
+            );
+          }
         }
       }
 
@@ -506,28 +564,58 @@ export function validateOpenaiPlugin(
             errors.push(`interface.brandColorDark contrast against #212121 must be >= 2:1`);
           }
         }
+        const referencedAssets = new Set<string>();
         for (const iconField of ["composerIcon", "logo"]) {
           const relPath = iface[iconField];
-          if (typeof relPath !== "string" || !relPath.startsWith("./") || relPath.includes("..")) {
-            errors.push(`interface.${iconField} must be a ./-prefixed relative path`);
+          const normalizedRel = parseStrictRelativePluginPath(relPath);
+          if (!normalizedRel) {
+            errors.push(
+              `interface.${iconField} must be a ./-prefixed relative path without traversal`,
+            );
             continue;
           }
-          const full = join(stageDir, relPath);
-          if (!existsSync(full) || !lstatSync(full).isFile()) {
-            errors.push(`interface.${iconField} file missing: ${relPath}`);
+          referencedAssets.add(normalizedRel);
+          const full = join(stageDir, normalizedRel);
+          if (!existsSync(full)) {
+            errors.push(`interface.${iconField} file missing: ${String(relPath)}`);
             continue;
           }
-          if (statSync(full).size > 5 * 1024 * 1024) {
+          const iconStat = lstatSync(full);
+          if (iconStat.isSymbolicLink() || !iconStat.isFile()) {
+            errors.push(
+              `interface.${iconField} must be a regular file (no symlinks): ${String(relPath)}`,
+            );
+            continue;
+          }
+          if (iconStat.size > 5 * 1024 * 1024) {
             errors.push(`interface.${iconField} exceeds 5 MiB limit`);
           }
           if (extname(full).toLowerCase() === ".png") {
             const dims = readPngDimensions(full);
             if (!dims) {
-              errors.push(`interface.${iconField} is not a valid PNG: ${relPath}`);
+              errors.push(`interface.${iconField} is not a valid PNG: ${String(relPath)}`);
             } else if (dims.width !== dims.height || dims.width < 48 || dims.width > 4096) {
               errors.push(
                 `interface.${iconField} must be square 48..4096px (got ${dims.width}x${dims.height})`,
               );
+            }
+          }
+        }
+        const assetsDir = join(stageDir, "assets");
+        if (existsSync(assetsDir)) {
+          const assetsDirStat = lstatSync(assetsDir);
+          if (assetsDirStat.isSymbolicLink() || !assetsDirStat.isDirectory()) {
+            errors.push("OpenAI package assets/ must be a regular directory (no symlinks)");
+          } else {
+            for (const assetFile of walkFiles(assetsDir)) {
+              const relAsset = relative(stageDir, assetFile).replace(/\\/g, "/");
+              if (lstatSync(assetFile).isSymbolicLink()) {
+                errors.push(`Symlinks are forbidden in OpenAI package assets: ${relAsset}`);
+                continue;
+              }
+              if (!referencedAssets.has(relAsset)) {
+                errors.push(`Unreferenced asset file in OpenAI package: ${relAsset}`);
+              }
             }
           }
         }
@@ -570,6 +658,23 @@ export function validateOpenaiPlugin(
           if (!isValidHttpsUrl(auth.tokenUrl, 2048)) {
             errors.push("OpenAI OAuth auth.tokenUrl must be HTTPS");
           }
+          if (!isValidHttpsUrl(auth.resource, 2048)) {
+            errors.push("OpenAI OAuth auth.resource must be HTTPS");
+          } else if (typeof cfg.url === "string" && auth.resource !== cfg.url) {
+            errors.push(
+              `OpenAI OAuth auth.resource (${String(auth.resource)}) must match server url (${cfg.url})`,
+            );
+          }
+          const scopes = auth.defaultScopes;
+          if (
+            !Array.isArray(scopes) ||
+            scopes.length !== EXPECTED_OAUTH_SCOPES.length ||
+            !EXPECTED_OAUTH_SCOPES.every((scope, idx) => scopes[idx] === scope)
+          ) {
+            errors.push(
+              `OpenAI OAuth auth.defaultScopes must equal [${EXPECTED_OAUTH_SCOPES.join(", ")}]`,
+            );
+          }
           const client = auth.client as Record<string, unknown> | undefined;
           const mode = client?.mode;
           if (mode !== "cimd" && mode !== "dcr" && mode !== "provided") {
@@ -589,12 +694,52 @@ export function validateOpenaiPlugin(
     }
   }
 
-  // Validate ZIP archive integrity
+  // Collect staged files & directories safely (rejecting symlinks and forbidden system entries)
+  const stageRelMap = new Map<string, string>();
+  const stageDirs = new Set<string>();
+  let stageExists = false;
+  try {
+    const stageRootStat = lstatSync(stageDir);
+    if (stageRootStat.isSymbolicLink() || !stageRootStat.isDirectory()) {
+      errors.push(`OpenAI stage directory must be a regular directory (no symlinks): ${stageDir}`);
+    } else {
+      stageExists = true;
+      for (const fullDir of walkDirs(stageDir)) {
+        const relDir = relative(stageDir, fullDir).replace(/\\/g, "/");
+        if (hasForbiddenSystemSegment(relDir)) {
+          errors.push(`Forbidden system directory in OpenAI stage directory: ${relDir}`);
+        }
+        stageDirs.add(relDir);
+      }
+      for (const full of walkFiles(stageDir)) {
+        const rel = relative(stageDir, full).replace(/\\/g, "/");
+        const st = lstatSync(full);
+        if (st.isSymbolicLink()) {
+          errors.push(`Symlinks are forbidden in OpenAI stage directory: ${rel}`);
+          continue;
+        }
+        if (!st.isFile()) {
+          errors.push(`Non-regular file forbidden in OpenAI stage directory: ${rel}`);
+          continue;
+        }
+        if (hasForbiddenSystemSegment(rel)) {
+          errors.push(`Forbidden system file in OpenAI stage directory: ${rel}`);
+        }
+        stageRelMap.set(rel, full);
+      }
+    }
+  } catch {
+    errors.push(`Missing OpenAI stage directory: ${stageDir} (run bun run build:openai first)`);
+  }
+
+  // Validate ZIP archive integrity and exact parity with stageDir
   if (!existsSync(zipPath)) {
     errors.push(`Missing OpenAI ZIP archive: ${zipPath} (run bun run build:openai first)`);
   } else {
-    const zipStat = statSync(zipPath);
-    if (zipStat.size === 0 || zipStat.size > 100 * 1024 * 1024) {
+    const zipStat = lstatSync(zipPath);
+    if (zipStat.isSymbolicLink() || !zipStat.isFile()) {
+      errors.push(`OpenAI ZIP archive must be a regular file (no symlinks): ${zipPath}`);
+    } else if (zipStat.size === 0 || zipStat.size > 100 * 1024 * 1024) {
       errors.push(`OpenAI ZIP archive size out of bounds: ${zipStat.size} bytes`);
     }
     const listProc = Bun.spawnSync(["unzip", "-Z1", zipPath], {
@@ -614,13 +759,130 @@ export function validateOpenaiPlugin(
       if (!members.includes("mcp.json")) {
         errors.push("OpenAI ZIP must contain mcp.json at archive root");
       }
+      let unsafeMember = false;
+      const seenMembers = new Set<string>();
       for (const member of members) {
-        if (member.includes("\\") || member.startsWith("/") || member.includes("..")) {
+        const normalizedMember = member.replace(/\/+$/, "");
+        const rawSegments = normalizedMember.split("/");
+        if (
+          member.includes("\\") ||
+          member.startsWith("/") ||
+          member.includes("//") ||
+          rawSegments.some((seg) => seg === "." || seg === "..")
+        ) {
           errors.push(`Invalid ZIP member path: ${member}`);
+          unsafeMember = true;
         }
-        const base = member.split("/").filter(Boolean).pop() ?? "";
-        if (FORBIDDEN_SYSTEM_FILES.has(base)) {
+        if (normalizedMember.length > 0) {
+          if (seenMembers.has(normalizedMember)) {
+            errors.push(`Duplicate ZIP member path: ${member}`);
+            unsafeMember = true;
+          }
+          seenMembers.add(normalizedMember);
+        }
+        if (hasForbiddenSystemSegment(member)) {
           errors.push(`Forbidden system file inside ZIP: ${member}`);
+        }
+      }
+
+      // Inspect ZIP entry modes BEFORE extraction so symlinks/special files never touch disk
+      const infoProc = Bun.spawnSync(["unzip", "-Z", "-s", zipPath], {
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      if (infoProc.exitCode !== 0) {
+        errors.push(`Failed to inspect ZIP metadata: ${infoProc.stderr.toString()}`);
+        unsafeMember = true;
+      } else {
+        const entryLinePattern =
+          /^([?dl\-cbps][rwxstSTa-]{6,9})\s+\d+\.\d+\s+\S+\s+\d+\s+\S+\s+\S+\s+\S+\s+\S+\s+(.+)$/;
+        let parsedEntries = 0;
+        for (const line of infoProc.stdout.toString().split(/\r?\n/)) {
+          const match = line.match(entryLinePattern);
+          if (!match) continue;
+          parsedEntries += 1;
+          const mode = match[1] ?? "";
+          const member = match[2] ?? "";
+          if (mode.startsWith("l")) {
+            errors.push(`Symlinks are forbidden inside OpenAI ZIP: ${member}`);
+            unsafeMember = true;
+          } else if (!mode.startsWith("-") && !mode.startsWith("d") && !mode.startsWith("?")) {
+            errors.push(`Unsupported special file inside OpenAI ZIP (${mode}): ${member}`);
+            unsafeMember = true;
+          }
+        }
+        if (parsedEntries !== members.length) {
+          errors.push(
+            `Failed to parse all ZIP metadata entries (parsed ${parsedEntries} of ${members.length})`,
+          );
+          unsafeMember = true;
+        }
+      }
+
+      if (!unsafeMember) {
+        const extractDir = mkdtempSync(join(tmpdir(), "adetx-zip-verify-"));
+        try {
+          const extractProc = Bun.spawnSync(
+            ["unzip", "-qq", "-o", zipPath, "-d", extractDir],
+            { stdout: "pipe", stderr: "pipe" },
+          );
+          if (extractProc.exitCode !== 0) {
+            errors.push(
+              `Failed to extract ZIP archive: ${extractProc.stderr.toString()}`,
+            );
+          } else {
+            const zipFiles = walkFiles(extractDir);
+            const zipRelMap = new Map<string, string>();
+            for (const full of zipFiles) {
+              const rel = relative(extractDir, full).replace(/\\/g, "/");
+              const st = lstatSync(full);
+              if (st.isSymbolicLink()) {
+                errors.push(`Symlinks are forbidden inside OpenAI ZIP: ${rel}`);
+                continue;
+              }
+              if (!st.isFile()) {
+                errors.push(`Non-regular file forbidden inside OpenAI ZIP: ${rel}`);
+                continue;
+              }
+              zipRelMap.set(rel, full);
+            }
+            const zipDirs = new Set(
+              walkDirs(extractDir).map((full) =>
+                relative(extractDir, full).replace(/\\/g, "/"),
+              ),
+            );
+            if (stageExists) {
+              for (const [rel, stageFull] of stageRelMap) {
+                const zipFull = zipRelMap.get(rel);
+                if (!zipFull) {
+                  errors.push(`OpenAI ZIP missing staged file: ${rel}`);
+                  continue;
+                }
+                if (Buffer.compare(readFileSync(zipFull), readFileSync(stageFull)) !== 0) {
+                  errors.push(
+                    `OpenAI ZIP file content differs from staged file: ${rel}`,
+                  );
+                }
+              }
+              for (const rel of zipRelMap.keys()) {
+                if (!stageRelMap.has(rel)) {
+                  errors.push(`OpenAI ZIP contains unexpected extra file: ${rel}`);
+                }
+              }
+              for (const dir of stageDirs) {
+                if (!zipDirs.has(dir)) {
+                  errors.push(`OpenAI ZIP missing staged directory: ${dir}`);
+                }
+              }
+              for (const dir of zipDirs) {
+                if (!stageDirs.has(dir)) {
+                  errors.push(`OpenAI ZIP contains unexpected extra directory: ${dir}`);
+                }
+              }
+            }
+          }
+        } finally {
+          rmSync(extractDir, { recursive: true, force: true });
         }
       }
     }
@@ -629,16 +891,268 @@ export function validateOpenaiPlugin(
   return { errors, warnings };
 }
 
+export function validateCrossManifestConsistency(
+  claudePluginDir = CLAUDE_PLUGIN_DIR,
+  openaiDir = OPENAI_STAGE_DIR,
+): ValidationResult {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+
+  const claudeManifest = parseJsonFile(
+    join(claudePluginDir, ".claude-plugin", "plugin.json"),
+    errors,
+  );
+  const openaiManifest = parseJsonFile(join(openaiDir, "plugin.json"), errors);
+  const claudeMcp = parseJsonFile(join(claudePluginDir, ".mcp.json"), errors);
+  const openaiMcp = parseJsonFile(join(openaiDir, "mcp.json"), errors);
+
+  if (claudeManifest && openaiManifest) {
+    if (claudeManifest.name !== openaiManifest.name) {
+      errors.push(
+        `Plugin name mismatch between Claude (${String(claudeManifest.name)}) and OpenAI (${String(openaiManifest.name)})`,
+      );
+    }
+    if (claudeManifest.version !== openaiManifest.version) {
+      errors.push(
+        `Plugin version mismatch between Claude (${String(claudeManifest.version)}) and OpenAI (${String(openaiManifest.version)})`,
+      );
+    }
+    const claudeKeywords = Array.isArray(claudeManifest.keywords)
+      ? claudeManifest.keywords.map(String).sort()
+      : [];
+    const openaiKeywords = Array.isArray(openaiManifest.keywords)
+      ? openaiManifest.keywords.map(String).sort()
+      : [];
+    if (JSON.stringify(claudeKeywords) !== JSON.stringify(openaiKeywords)) {
+      errors.push(
+        `Plugin keywords mismatch between Claude (${claudeKeywords.join(",")}) and OpenAI (${openaiKeywords.join(",")})`,
+      );
+    }
+  }
+
+  if (claudeMcp && openaiMcp) {
+    const claudeServers = claudeMcp.mcpServers as
+      | Record<string, Record<string, unknown>>
+      | undefined;
+    const openaiServers = openaiMcp.mcpServers as
+      | Record<string, Record<string, unknown>>
+      | undefined;
+    const claudeKeys =
+      claudeServers && typeof claudeServers === "object" && !Array.isArray(claudeServers)
+        ? Object.keys(claudeServers).sort()
+        : [];
+    const openaiKeys =
+      openaiServers && typeof openaiServers === "object" && !Array.isArray(openaiServers)
+        ? Object.keys(openaiServers).sort()
+        : [];
+
+    if (claudeKeys.length === 0 || openaiKeys.length === 0) {
+      errors.push(
+        `MCP server definitions missing in cross-manifest check (Claude: [${claudeKeys.join(",")}], OpenAI: [${openaiKeys.join(",")}])`,
+      );
+    } else if (JSON.stringify(claudeKeys) !== JSON.stringify(openaiKeys)) {
+      errors.push(
+        `MCP server key mismatch between Claude ([${claudeKeys.join(",")}]) and OpenAI ([${openaiKeys.join(",")}])`,
+      );
+    } else {
+      for (const serverKey of claudeKeys) {
+        const claudeUrl = claudeServers?.[serverKey]?.url;
+        const openaiServer = openaiServers?.[serverKey];
+        const openaiUrl = openaiServer?.url;
+        const openaiAuth = (
+          (openaiServer?.extensions as Record<string, unknown> | undefined)?.[
+            "com.openai"
+          ] as Record<string, unknown> | undefined
+        )?.auth as Record<string, unknown> | undefined;
+
+        if (typeof claudeUrl !== "string" || claudeUrl.trim().length === 0) {
+          errors.push(`Claude .mcp.json server "${serverKey}" missing string url`);
+        }
+        if (typeof openaiUrl !== "string" || openaiUrl.trim().length === 0) {
+          errors.push(`OpenAI mcp.json server "${serverKey}" missing string url`);
+        }
+        if (
+          typeof claudeUrl === "string" &&
+          typeof openaiUrl === "string" &&
+          claudeUrl !== openaiUrl
+        ) {
+          errors.push(
+            `MCP server URL mismatch for "${serverKey}" between Claude (${claudeUrl}) and OpenAI (${openaiUrl})`,
+          );
+        }
+        if (!openaiAuth || typeof openaiAuth !== "object") {
+          errors.push(
+            `OpenAI mcp.json server "${serverKey}" missing extensions["com.openai"].auth`,
+          );
+        } else if (openaiAuth.type !== "none") {
+          if (
+            typeof openaiAuth.resource !== "string" ||
+            openaiAuth.resource.trim().length === 0
+          ) {
+            errors.push(
+              `OpenAI mcp.json server "${serverKey}" missing string auth.resource`,
+            );
+          } else if (typeof claudeUrl === "string" && claudeUrl !== openaiAuth.resource) {
+            errors.push(
+              `MCP OAuth resource mismatch for "${serverKey}" between Claude URL (${claudeUrl}) and OpenAI resource (${openaiAuth.resource})`,
+            );
+          }
+        }
+      }
+    }
+  }
+
+  return { errors, warnings };
+}
+
+export function validateOpenaiStageFreshness(
+  stageDir = OPENAI_STAGE_DIR,
+  openaiSourceDir = OPENAI_SOURCE_DIR,
+  claudePluginDir = CLAUDE_PLUGIN_DIR,
+  repoRoot = REPO_ROOT,
+): ValidationResult {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+
+  try {
+    const stageStat = lstatSync(stageDir);
+    if (stageStat.isSymbolicLink() || !stageStat.isDirectory()) {
+      errors.push(`OpenAI stage directory must be a regular directory: ${stageDir}`);
+      return { errors, warnings };
+    }
+  } catch {
+    errors.push(`Missing OpenAI stage directory: ${stageDir} (run bun run build:openai first)`);
+    return { errors, warnings };
+  }
+
+  const expectedFiles = new Map<string, string>();
+  const expectedDirs = new Set<string>();
+  const addParentDirs = (relPath: string) => {
+    const parts = relPath.split("/");
+    for (let i = 1; i < parts.length; i++) {
+      expectedDirs.add(parts.slice(0, i).join("/"));
+    }
+  };
+  const registerExpectedFile = (relDest: string, srcFull: string) => {
+    if (!existsSync(srcFull)) {
+      errors.push(`Missing source file required for OpenAI package: ${srcFull}`);
+      return;
+    }
+    const st = lstatSync(srcFull);
+    if (st.isSymbolicLink() || !st.isFile()) {
+      errors.push(`Source file for OpenAI package must be a regular file: ${srcFull}`);
+      return;
+    }
+    expectedFiles.set(relDest, srcFull);
+    addParentDirs(relDest);
+  };
+
+  const pluginJsonSource = join(openaiSourceDir, "plugin.json");
+  registerExpectedFile("plugin.json", pluginJsonSource);
+  registerExpectedFile("mcp.json", join(openaiSourceDir, "mcp.json"));
+  registerExpectedFile("LICENSE", join(repoRoot, "LICENSE"));
+
+  if (existsSync(pluginJsonSource)) {
+    try {
+      const resolvedOpenaiSource = resolve(openaiSourceDir);
+      for (const relAsset of collectReferencedOpenaiAssets(pluginJsonSource)) {
+        const srcFull = resolve(resolvedOpenaiSource, relAsset);
+        const relCheck = relative(resolvedOpenaiSource, srcFull);
+        if (relCheck.startsWith("..") || isAbsolute(relCheck)) {
+          errors.push(`Referenced OpenAI asset escapes source directory: ${relAsset}`);
+          continue;
+        }
+        registerExpectedFile(relAsset, srcFull);
+      }
+    } catch (error) {
+      errors.push(
+        `Failed to resolve referenced OpenAI source assets: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+
+  const sourceSkillsDir = join(claudePluginDir, "skills");
+  if (!existsSync(sourceSkillsDir) || !statSync(sourceSkillsDir).isDirectory()) {
+    errors.push(`Missing source skills directory: ${sourceSkillsDir}`);
+  } else {
+    expectedDirs.add("skills");
+    for (const fullDir of walkDirs(sourceSkillsDir)) {
+      const relDir = relative(sourceSkillsDir, fullDir).replace(/\\/g, "/");
+      if (hasForbiddenSystemSegment(relDir)) continue;
+      expectedDirs.add(`skills/${relDir}`);
+    }
+    for (const fullFile of walkFiles(sourceSkillsDir)) {
+      const relFile = relative(sourceSkillsDir, fullFile).replace(/\\/g, "/");
+      if (hasForbiddenSystemSegment(relFile)) continue;
+      registerExpectedFile(`skills/${relFile}`, fullFile);
+    }
+  }
+
+  const stagedFiles = new Map<string, string>();
+  for (const full of walkFiles(stageDir)) {
+    const rel = relative(stageDir, full).replace(/\\/g, "/");
+    const st = lstatSync(full);
+    if (st.isSymbolicLink() || !st.isFile()) {
+      errors.push(`OpenAI stage contains non-regular file or symlink: ${rel}`);
+      continue;
+    }
+    stagedFiles.set(rel, full);
+  }
+  const stagedDirs = new Set(
+    walkDirs(stageDir).map((full) => relative(stageDir, full).replace(/\\/g, "/")),
+  );
+
+  for (const [rel, srcFull] of expectedFiles) {
+    const stagedFull = stagedFiles.get(rel);
+    if (!stagedFull) {
+      errors.push(`Staged OpenAI package missing source file: ${rel} (run bun run build:openai)`);
+      continue;
+    }
+    if (Buffer.compare(readFileSync(stagedFull), readFileSync(srcFull)) !== 0) {
+      errors.push(
+        `Staged OpenAI package is out of date with source for ${rel} (run bun run build:openai)`,
+      );
+    }
+  }
+  for (const rel of stagedFiles.keys()) {
+    if (!expectedFiles.has(rel)) {
+      errors.push(
+        `Staged OpenAI package contains stale extra file: ${rel} (run bun run build:openai)`,
+      );
+    }
+  }
+  for (const dir of expectedDirs) {
+    if (!stagedDirs.has(dir)) {
+      errors.push(`Staged OpenAI package missing source directory: ${dir} (run bun run build:openai)`);
+    }
+  }
+  for (const dir of stagedDirs) {
+    if (!expectedDirs.has(dir)) {
+      errors.push(
+        `Staged OpenAI package contains stale extra directory: ${dir} (run bun run build:openai)`,
+      );
+    }
+  }
+
+  return { errors, warnings };
+}
+
 if (import.meta.main) {
   const claude = validateClaudePlugin();
+  const freshness = validateOpenaiStageFreshness();
   const openai = validateOpenaiPlugin();
+  const cross = validateCrossManifestConsistency();
   const allErrors = [
     ...claude.errors.map((e) => `[Claude] ${e}`),
+    ...freshness.errors.map((e) => `[OpenAI Freshness] ${e}`),
     ...openai.errors.map((e) => `[OpenAI] ${e}`),
+    ...cross.errors.map((e) => `[Cross-Manifest] ${e}`),
   ];
   const allWarnings = [
     ...claude.warnings.map((w) => `[Claude] ${w}`),
+    ...freshness.warnings.map((w) => `[OpenAI Freshness] ${w}`),
     ...openai.warnings.map((w) => `[OpenAI] ${w}`),
+    ...cross.warnings.map((w) => `[Cross-Manifest] ${w}`),
   ];
   for (const w of allWarnings) console.warn(`WARN: ${w}`);
   if (allErrors.length > 0) {

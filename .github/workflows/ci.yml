@@ -22,6 +22,20 @@ jobs:
       - name: Build OpenAI ZIP, validate Claude & OpenAI packages, and run tests
         run: bun run check
 
+      - name: Verify release tag matches plugin manifest versions
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          EXPECTED="${TAG#v}"
+          CLAUDE_VER="$(bun -e 'const m = JSON.parse(await Bun.file("plugins/adetx/.claude-plugin/plugin.json").text()); console.log(m.version ?? "");')"
+          OPENAI_VER="$(bun -e 'const m = JSON.parse(await Bun.file("openai/plugin.json").text()); console.log(m.version ?? "");')"
+          if [ "$CLAUDE_VER" != "$EXPECTED" ] || [ "$OPENAI_VER" != "$EXPECTED" ]; then
+            echo "ERROR: Tag $TAG (expected $EXPECTED) does not match manifests (claude=$CLAUDE_VER, openai=$OPENAI_VER)" >&2
+            exit 1
+          fi
+
       - name: Generate SHA-256 checksum
         run: sha256sum dist/adetx-openai-plugin.zip > dist/adetx-openai-plugin.zip.sha256
 
@@ -46,6 +60,19 @@ jobs:
         with:
           name: adetx-openai-plugin-zip
           path: dist
+
+      - name: Verify downloaded ZIP checksum and manifest version match release tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          sha256sum -c dist/adetx-openai-plugin.zip.sha256
+          EXPECTED="${TAG#v}"
+          ZIP_VER="$(unzip -p dist/adetx-openai-plugin.zip plugin.json | jq -r '.version // ""')"
+          if [ "$ZIP_VER" != "$EXPECTED" ]; then
+            echo "ERROR: Tag $TAG (expected $EXPECTED) does not match packaged ZIP plugin.json version ($ZIP_VER)" >&2
+            exit 1
+          fi
 
       - name: Publish GitHub Release with verified OpenAI plugin ZIP
         env:
