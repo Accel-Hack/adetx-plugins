@@ -7,7 +7,7 @@ Analyze specification structure, dependencies, and deterministic quality health 
 
 ## Preconditions
 
-- Call `get_project` to confirm that `specs` is `active` (and check whether `issues` is `active` if auditing cross-project decisions). Read-only analysis works with `specs:read` (Viewer and above).
+- Call `get_project` to confirm that `specs` is `active` (and check whether `issues` is `active` if auditing project-wide decisions). Read-only analysis works with `specs:read` (Viewer and above).
 
 ## Workflows
 

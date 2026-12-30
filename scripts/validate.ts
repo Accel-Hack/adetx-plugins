@@ -1,23 +1,26 @@
 import {
   existsSync,
   lstatSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
-  rmSync,
-  statSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
-import { extname, isAbsolute, join, relative, resolve } from "node:path";
+import { extname, join, relative, resolve } from "node:path";
 import {
   CLAUDE_PLUGIN_DIR,
   collectReferencedOpenaiAssets,
+  isPathInsideRoot,
   OPENAI_SOURCE_DIR,
   OPENAI_STAGE_DIR,
   OPENAI_ZIP_PATH,
   parseStrictRelativePluginPath,
   REPO_ROOT,
 } from "./build-openai-zip";
+import {
+  MAX_ZIP_ENTRIES,
+  MAX_ZIP_FILE_BYTES,
+  MAX_ZIP_UNCOMPRESSED_BYTES,
+  parseAndVerifyZipBuffer,
+} from "./zip-utils";
 
 const EXPECTED_OAUTH_SCOPES = ["project:read", "specs:read", "specs:stage"] as const;
 const SEMVER_PATTERN =
@@ -63,12 +66,17 @@ const PROVIDER_SPECIFIC_PATTERNS = [
   /\bcodex\b/i,
 ];
 
-const ENV_CREDENTIAL_PATTERN = /\$[A-Z][A-Z0-9_]*(?:TOKEN|KEY|SECRET|PASSWORD)/;
+const ENV_CREDENTIAL_PATTERN =
+  /\$(?:\{)?(?:[A-Z][A-Z0-9_]*)?(?:TOKEN|KEY|SECRET|PASSWORD)/;
 
 export type ValidationResult = {
   errors: string[];
   warnings: string[];
 };
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
 
 function hasForbiddenSystemSegment(relPath: string): boolean {
   return relPath
@@ -77,18 +85,44 @@ function hasForbiddenSystemSegment(relPath: string): boolean {
     .some((part) => FORBIDDEN_SYSTEM_FILES.has(part));
 }
 
+function hasSymlinkSegment(rootDir: string, relPosixPath: string): boolean {
+  const segments = relPosixPath.split("/").filter(Boolean);
+  let current = resolve(rootDir);
+  try {
+    if (lstatSync(current).isSymbolicLink()) return true;
+  } catch {
+    return false;
+  }
+  for (const seg of segments) {
+    current = join(current, seg);
+    try {
+      if (lstatSync(current).isSymbolicLink()) return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
 function parseJsonFile(path: string, errors: string[]): Record<string, unknown> | null {
-  if (!existsSync(path)) {
+  let st: ReturnType<typeof lstatSync>;
+  try {
+    st = lstatSync(path);
+  } catch {
     errors.push(`Missing required JSON file: ${path}`);
+    return null;
+  }
+  if (st.isSymbolicLink() || !st.isFile()) {
+    errors.push(`JSON file must be a regular file (no symlinks): ${path}`);
     return null;
   }
   try {
     const parsed = JSON.parse(readFileSync(path, "utf8"));
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    if (!isPlainObject(parsed)) {
       errors.push(`JSON root must be an object: ${path}`);
       return null;
     }
-    return parsed as Record<string, unknown>;
+    return parsed;
   } catch (error) {
     errors.push(`Invalid JSON in ${path}: ${String(error)}`);
     return null;
@@ -195,13 +229,18 @@ export function contrastRatio(hexA: string, hexB: string): number {
 function readPngDimensions(path: string): { width: number; height: number } | null {
   const buf = readFileSync(path);
   if (buf.length < 24) return null;
-  // PNG magic signature
+  // PNG magic signature + IHDR chunk header
   const pngSig = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
   for (let i = 0; i < pngSig.length; i++) {
     if (buf[i] !== pngSig[i]) return null;
   }
+  const ihdrTag = [0x49, 0x48, 0x44, 0x52];
+  for (let i = 0; i < ihdrTag.length; i++) {
+    if (buf[12 + i] !== ihdrTag[i]) return null;
+  }
   const width = buf.readUInt32BE(16);
   const height = buf.readUInt32BE(20);
+  if (width === 0 || height === 0) return null;
   return { width, height };
 }
 
@@ -210,7 +249,15 @@ function validateSkillsDir(
   pluginName: string,
   errors: string[],
 ): string[] {
-  if (!existsSync(skillsDir) || !statSync(skillsDir).isDirectory()) {
+  try {
+    const skillsStat = lstatSync(skillsDir);
+    if (skillsStat.isSymbolicLink() || !skillsStat.isDirectory()) {
+      errors.push(
+        `Skills directory must be a regular directory (no symlinks): ${skillsDir}`,
+      );
+      return [];
+    }
+  } catch {
     errors.push(`Missing skills directory: ${skillsDir}`);
     return [];
   }
@@ -232,7 +279,13 @@ function validateSkillsDir(
       continue;
     }
     const skillMd = join(dir, "SKILL.md");
-    if (!existsSync(skillMd) || !lstatSync(skillMd).isFile()) {
+    try {
+      const skillMdStat = lstatSync(skillMd);
+      if (skillMdStat.isSymbolicLink() || !skillMdStat.isFile()) {
+        errors.push(`SKILL.md must be a regular file (no symlinks): ${skillMd}`);
+        continue;
+      }
+    } catch {
       errors.push(`Missing SKILL.md in ${dir}`);
       continue;
     }
@@ -247,9 +300,13 @@ function validateSkillsDir(
         `Skill frontmatter name (${parsed.name ?? "missing"}) must match folder name (${entry}) in ${skillMd}`,
       );
     }
-    if (!parsed.description || parsed.description.length > 1024) {
+    if (
+      !parsed.description ||
+      parsed.description.trim().length === 0 ||
+      parsed.description.length > 1024
+    ) {
       errors.push(
-        `Skill description must be 1..1024 chars in ${skillMd}`,
+        `Skill description must be 1..1024 non-whitespace chars in ${skillMd}`,
       );
     }
     if (!parsed.body) {
@@ -280,9 +337,23 @@ function validateSkillsDir(
 export function validateClaudePlugin(
   pluginDir = CLAUDE_PLUGIN_DIR,
   repoRoot = REPO_ROOT,
+  options?: { requireMarketplace?: boolean },
 ): ValidationResult {
   const errors: string[] = [];
   const warnings: string[] = [];
+
+  try {
+    const pluginStat = lstatSync(pluginDir);
+    if (pluginStat.isSymbolicLink() || !pluginStat.isDirectory()) {
+      errors.push(
+        `Claude plugin directory must be a regular directory (no symlinks): ${pluginDir}`,
+      );
+      return { errors, warnings };
+    }
+  } catch {
+    errors.push(`Missing Claude plugin directory: ${pluginDir}`);
+    return { errors, warnings };
+  }
 
   // 1. Manifest
   const manifestPath = join(pluginDir, ".claude-plugin", "plugin.json");
@@ -309,31 +380,53 @@ export function validateClaudePlugin(
 
   // 2. README >= 40 words outside code blocks + LICENSE
   const readmePath = join(pluginDir, "README.md");
-  if (!existsSync(readmePath)) {
+  try {
+    const readmeStat = lstatSync(readmePath);
+    if (readmeStat.isSymbolicLink() || !readmeStat.isFile()) {
+      errors.push(`README.md must be a regular file (no symlinks): ${readmePath}`);
+    } else {
+      const readme = readFileSync(readmePath, "utf8");
+      const wordCount = countMarkdownWordsOutsideCodeBlocks(readme);
+      if (wordCount < 40) {
+        errors.push(`Claude plugin README.md has only ${wordCount} words outside code blocks (minimum 40)`);
+      }
+      if (ENV_CREDENTIAL_PATTERN.test(readme)) {
+        errors.push("Claude plugin README.md must not reference environment credential variables");
+      }
+    }
+  } catch {
     errors.push(`Missing README.md in ${pluginDir}`);
-  } else {
-    const readme = readFileSync(readmePath, "utf8");
-    const wordCount = countMarkdownWordsOutsideCodeBlocks(readme);
-    if (wordCount < 40) {
-      errors.push(`Claude plugin README.md has only ${wordCount} words outside code blocks (minimum 40)`);
-    }
-    if (ENV_CREDENTIAL_PATTERN.test(readme)) {
-      errors.push("Claude plugin README.md must not reference environment credential variables");
-    }
   }
   const licensePath = join(pluginDir, "LICENSE");
-  if (!existsSync(licensePath) && typeof manifest?.license !== "string") {
+  let hasRegularLicenseFile = false;
+  try {
+    const licenseStat = lstatSync(licensePath);
+    if (licenseStat.isSymbolicLink() || !licenseStat.isFile()) {
+      errors.push(`LICENSE must be a regular file (no symlinks): ${licensePath}`);
+    } else {
+      hasRegularLicenseFile = true;
+    }
+  } catch {
+    hasRegularLicenseFile = false;
+  }
+  const hasManifestLicense =
+    typeof manifest?.license === "string" && manifest.license.trim().length > 0;
+  if (!hasRegularLicenseFile && !hasManifestLicense) {
     errors.push(`Missing LICENSE file or license field in ${pluginDir}`);
   }
 
   // 3. .mcp.json
   const mcpPath = join(pluginDir, ".mcp.json");
   const mcp = parseJsonFile(mcpPath, errors);
-  const servers = mcp?.mcpServers as Record<string, Record<string, unknown>> | undefined;
-  if (!servers || typeof servers !== "object" || Object.keys(servers).length === 0) {
+  const servers = mcp?.mcpServers;
+  if (!isPlainObject(servers) || Object.keys(servers).length === 0) {
     errors.push(`.mcp.json must declare at least one server in mcpServers: ${mcpPath}`);
   } else {
     for (const [serverName, cfg] of Object.entries(servers)) {
+      if (!isPlainObject(cfg)) {
+        errors.push(`.mcp.json server ${serverName} configuration must be an object`);
+        continue;
+      }
       if (cfg.type !== "http" && cfg.type !== "sse" && cfg.type !== "ws") {
         errors.push(`.mcp.json server ${serverName} must use http/sse/ws type`);
       }
@@ -365,6 +458,8 @@ export function validateClaudePlugin(
     const lstat = lstatSync(filePath);
     if (lstat.isSymbolicLink()) {
       errors.push(`Symlinks are forbidden in Claude plugin folder: ${rel}`);
+    } else if (!lstat.isFile()) {
+      errors.push(`Non-regular file forbidden in Claude plugin folder: ${rel}`);
     }
     const base = rel.split(/[\\/]/).pop() ?? "";
     if (hasForbiddenSystemSegment(rel)) {
@@ -384,13 +479,29 @@ export function validateClaudePlugin(
   validateSkillsDir(join(pluginDir, "skills"), pluginName || "adetx", errors);
 
   // 6. Root marketplace.json consistency check
+  const requireMarketplace =
+    options?.requireMarketplace ?? resolve(repoRoot) === resolve(REPO_ROOT);
   const marketplacePath = join(repoRoot, ".claude-plugin", "marketplace.json");
-  if (existsSync(marketplacePath)) {
+  let marketplaceExists = false;
+  try {
+    const mpStat = lstatSync(marketplacePath);
+    if (mpStat.isSymbolicLink() || !mpStat.isFile()) {
+      errors.push(
+        `Root .claude-plugin/marketplace.json must be a regular file (no symlinks): ${marketplacePath}`,
+      );
+    } else {
+      marketplaceExists = true;
+    }
+  } catch {
+    if (requireMarketplace) {
+      errors.push(`Missing required root .claude-plugin/marketplace.json: ${marketplacePath}`);
+    }
+  }
+  if (marketplaceExists) {
     const mp = parseJsonFile(marketplacePath, errors);
     const plugins = Array.isArray(mp?.plugins) ? mp.plugins : [];
     const entry = plugins.find(
-      (p): p is Record<string, unknown> =>
-        Boolean(p) && typeof p === "object" && (p as Record<string, unknown>).name === pluginName,
+      (p): p is Record<string, unknown> => isPlainObject(p) && p.name === pluginName,
     );
     if (!entry) {
       errors.push(`Root .claude-plugin/marketplace.json missing entry matching plugin name "${pluginName}"`);
@@ -402,15 +513,21 @@ export function validateClaudePlugin(
         );
       } else {
         const resolvedSource = resolve(repoRoot, relSource);
-        if (!existsSync(join(resolvedSource, ".claude-plugin", "plugin.json"))) {
+        if (!isPathInsideRoot(repoRoot, resolvedSource)) {
           errors.push(
-            `marketplace.json source does not point to a valid plugin folder: ${String(entry.source)}`,
+            `marketplace.json source escapes repository root: ${String(entry.source)}`,
           );
-        }
-        if (resolvedSource !== resolve(pluginDir)) {
-          errors.push(
-            `marketplace.json source (${String(entry.source)}) does not match validated plugin directory (${pluginDir})`,
-          );
+        } else {
+          if (!existsSync(join(resolvedSource, ".claude-plugin", "plugin.json"))) {
+            errors.push(
+              `marketplace.json source does not point to a valid plugin folder: ${String(entry.source)}`,
+            );
+          }
+          if (resolvedSource !== resolve(pluginDir)) {
+            errors.push(
+              `marketplace.json source (${String(entry.source)}) does not match validated plugin directory (${pluginDir})`,
+            );
+          }
         }
       }
     }
@@ -426,275 +543,7 @@ export function validateOpenaiPlugin(
   const errors: string[] = [];
   const warnings: string[] = [];
 
-  const manifest = parseJsonFile(join(stageDir, "plugin.json"), errors);
-  if (manifest) {
-    if (manifest.$schema !== "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json") {
-      errors.push(`OpenAI plugin.json must declare Agent Plugins 1.0.0 schema`);
-    }
-    const name = manifest.name;
-    if (typeof name !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(name)) {
-      errors.push(`Invalid OpenAI package name: ${String(name)}`);
-    }
-    if (
-      typeof manifest.version !== "string" ||
-      manifest.version.length > 64 ||
-      !SEMVER_PATTERN.test(manifest.version)
-    ) {
-      errors.push(`Invalid OpenAI semver version: ${String(manifest.version)}`);
-    }
-    if (
-      typeof manifest.description !== "string" ||
-      manifest.description.trim().length === 0 ||
-      manifest.description.length > 1024
-    ) {
-      errors.push("OpenAI plugin.json description must be 1..1024 chars");
-    }
-    const author = manifest.author as Record<string, unknown> | undefined;
-    if (!author || typeof author.name !== "string" || author.name.trim().length === 0) {
-      errors.push("OpenAI plugin.json author.name is required");
-    }
-    if (author?.url !== undefined && !isValidHttpsUrl(author.url, 2048)) {
-      errors.push("OpenAI plugin.json author.url must be HTTPS");
-    }
-
-    const openaiExt = (manifest.extensions as Record<string, unknown> | undefined)?.[
-      "com.openai"
-    ] as Record<string, unknown> | undefined;
-    if (!openaiExt || typeof openaiExt !== "object") {
-      errors.push('OpenAI plugin.json must include extensions["com.openai"]');
-    } else {
-      if ("hooks" in openaiExt) {
-        errors.push("Public OpenAI directory submissions must not include lifecycle hooks");
-      }
-      if ("apps" in openaiExt) {
-        errors.push("Public OpenAI directory submissions must not include apps/.app.json references");
-      }
-      if (openaiExt.onboardingSkill !== undefined) {
-        const relSkill = parseStrictRelativePluginPath(openaiExt.onboardingSkill);
-        if (!relSkill) {
-          errors.push(
-            `onboardingSkill must be a ./-prefixed relative path without traversal: ${String(openaiExt.onboardingSkill)}`,
-          );
-        } else {
-          const full = join(stageDir, relSkill);
-          if (!existsSync(full) || lstatSync(full).isSymbolicLink() || !lstatSync(full).isFile()) {
-            errors.push(
-              `onboardingSkill target must be a regular file inside package: ${String(openaiExt.onboardingSkill)}`,
-            );
-          }
-        }
-      }
-
-      const iface = openaiExt.interface as Record<string, unknown> | undefined;
-      if (!iface || typeof iface !== "object") {
-        errors.push('extensions["com.openai"].interface is required');
-      } else {
-        const checkSingleLine = (field: string, maxLen: number) => {
-          const v = iface[field];
-          if (typeof v !== "string" || v.trim().length === 0 || v.includes("\n") || v.includes("\r") || v.length > maxLen) {
-            errors.push(`interface.${field} must be non-empty single-line <= ${maxLen} chars (got ${typeof v === "string" ? v.length : typeof v})`);
-          }
-        };
-        checkSingleLine("displayName", 30);
-        checkSingleLine("shortDescription", 30);
-        checkSingleLine("developerName", 80);
-
-        if (
-          typeof iface.longDescription !== "string" ||
-          iface.longDescription.trim().length === 0 ||
-          iface.longDescription.length > 4000
-        ) {
-          errors.push("interface.longDescription must be 1..4000 chars");
-        }
-        if (
-          typeof iface.category !== "string" ||
-          !OPENAI_SUPPORTED_CATEGORIES.has(iface.category)
-        ) {
-          errors.push(`Unsupported OpenAI category: ${String(iface.category)}`);
-        }
-        if (Array.isArray(iface.capabilities)) {
-          if (iface.capabilities.length > 20) {
-            errors.push("interface.capabilities must have <= 20 entries");
-          }
-          for (const cap of iface.capabilities) {
-            if (typeof cap !== "string" || cap.trim().length === 0 || cap.includes("\n") || cap.length > 120) {
-              errors.push(`Invalid capability entry: ${String(cap)}`);
-            }
-          }
-        }
-        for (const urlField of ["websiteURL", "privacyPolicyURL", "termsOfServiceURL", "supportURL"]) {
-          if (!isValidHttpsUrl(iface[urlField], 1024)) {
-            errors.push(`interface.${urlField} must be a valid HTTPS URL <= 1024 chars`);
-          }
-        }
-        if (Array.isArray(iface.defaultPrompt)) {
-          if (iface.defaultPrompt.length > 3) {
-            errors.push("interface.defaultPrompt must have <= 3 prompts");
-          }
-          const seen = new Set<string>();
-          for (const prompt of iface.defaultPrompt) {
-            if (
-              typeof prompt !== "string" ||
-              prompt.trim().length === 0 ||
-              prompt.includes("\n") ||
-              prompt.length > 128 ||
-              /@\w+/.test(prompt)
-            ) {
-              errors.push(`Invalid defaultPrompt entry: ${String(prompt)}`);
-            } else {
-              const norm = prompt.normalize("NFKC").replace(/\s+/g, " ").trim().toLowerCase();
-              if (seen.has(norm)) {
-                errors.push(`Duplicate defaultPrompt entry: ${prompt}`);
-              }
-              seen.add(norm);
-            }
-          }
-        }
-        if (typeof iface.brandColor === "string") {
-          if (!/^#[0-9A-Fa-f]{6}$/.test(iface.brandColor)) {
-            errors.push(`interface.brandColor must be 6-digit hex: ${iface.brandColor}`);
-          } else if (contrastRatio(iface.brandColor, "#FFFFFF") < 2.0) {
-            errors.push(`interface.brandColor contrast against #FFFFFF must be >= 2:1`);
-          }
-        }
-        if (typeof iface.brandColorDark === "string") {
-          if (!/^#[0-9A-Fa-f]{6}$/.test(iface.brandColorDark)) {
-            errors.push(`interface.brandColorDark must be 6-digit hex: ${iface.brandColorDark}`);
-          } else if (contrastRatio(iface.brandColorDark, "#212121") < 2.0) {
-            errors.push(`interface.brandColorDark contrast against #212121 must be >= 2:1`);
-          }
-        }
-        const referencedAssets = new Set<string>();
-        for (const iconField of ["composerIcon", "logo"]) {
-          const relPath = iface[iconField];
-          const normalizedRel = parseStrictRelativePluginPath(relPath);
-          if (!normalizedRel) {
-            errors.push(
-              `interface.${iconField} must be a ./-prefixed relative path without traversal`,
-            );
-            continue;
-          }
-          referencedAssets.add(normalizedRel);
-          const full = join(stageDir, normalizedRel);
-          if (!existsSync(full)) {
-            errors.push(`interface.${iconField} file missing: ${String(relPath)}`);
-            continue;
-          }
-          const iconStat = lstatSync(full);
-          if (iconStat.isSymbolicLink() || !iconStat.isFile()) {
-            errors.push(
-              `interface.${iconField} must be a regular file (no symlinks): ${String(relPath)}`,
-            );
-            continue;
-          }
-          if (iconStat.size > 5 * 1024 * 1024) {
-            errors.push(`interface.${iconField} exceeds 5 MiB limit`);
-          }
-          if (extname(full).toLowerCase() === ".png") {
-            const dims = readPngDimensions(full);
-            if (!dims) {
-              errors.push(`interface.${iconField} is not a valid PNG: ${String(relPath)}`);
-            } else if (dims.width !== dims.height || dims.width < 48 || dims.width > 4096) {
-              errors.push(
-                `interface.${iconField} must be square 48..4096px (got ${dims.width}x${dims.height})`,
-              );
-            }
-          }
-        }
-        const assetsDir = join(stageDir, "assets");
-        if (existsSync(assetsDir)) {
-          const assetsDirStat = lstatSync(assetsDir);
-          if (assetsDirStat.isSymbolicLink() || !assetsDirStat.isDirectory()) {
-            errors.push("OpenAI package assets/ must be a regular directory (no symlinks)");
-          } else {
-            for (const assetFile of walkFiles(assetsDir)) {
-              const relAsset = relative(stageDir, assetFile).replace(/\\/g, "/");
-              if (lstatSync(assetFile).isSymbolicLink()) {
-                errors.push(`Symlinks are forbidden in OpenAI package assets: ${relAsset}`);
-                continue;
-              }
-              if (!referencedAssets.has(relAsset)) {
-                errors.push(`Unreferenced asset file in OpenAI package: ${relAsset}`);
-              }
-            }
-          }
-        }
-      }
-    }
-
-    validateSkillsDir(
-      join(stageDir, "skills"),
-      typeof manifest.name === "string" ? manifest.name : "adetx",
-      errors,
-    );
-  }
-
-  // Validate mcp.json
-  const mcp = parseJsonFile(join(stageDir, "mcp.json"), errors);
-  if (mcp) {
-    if (mcp.$schema !== "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json") {
-      errors.push("OpenAI mcp.json must declare Agent Plugins 1.0.0 MCP schema");
-    }
-    const servers = mcp.mcpServers as Record<string, Record<string, unknown>> | undefined;
-    if (!servers || typeof servers !== "object" || Object.keys(servers).length !== 1) {
-      errors.push("OpenAI mcp.json must declare exactly one remote MCP server");
-    } else {
-      for (const [serverName, cfg] of Object.entries(servers)) {
-        if (cfg.type !== "streamable-http") {
-          errors.push(`OpenAI mcp.json server ${serverName} must use type "streamable-http"`);
-        }
-        if (!isValidHttpsUrl(cfg.url, 2048)) {
-          errors.push(`OpenAI mcp.json server ${serverName} url must be HTTPS`);
-        }
-        const auth = ((cfg.extensions as Record<string, unknown> | undefined)?.[
-          "com.openai"
-        ] as Record<string, unknown> | undefined)?.auth as Record<string, unknown> | undefined;
-        if (!auth || (auth.type !== "oauth" && auth.type !== "mixed" && auth.type !== "none")) {
-          errors.push(`OpenAI mcp.json server ${serverName} missing valid extensions["com.openai"].auth.type`);
-        } else if (auth.type === "oauth" || auth.type === "mixed") {
-          if (!isValidHttpsUrl(auth.authorizationUrl, 2048)) {
-            errors.push("OpenAI OAuth auth.authorizationUrl must be HTTPS");
-          }
-          if (!isValidHttpsUrl(auth.tokenUrl, 2048)) {
-            errors.push("OpenAI OAuth auth.tokenUrl must be HTTPS");
-          }
-          if (!isValidHttpsUrl(auth.resource, 2048)) {
-            errors.push("OpenAI OAuth auth.resource must be HTTPS");
-          } else if (typeof cfg.url === "string" && auth.resource !== cfg.url) {
-            errors.push(
-              `OpenAI OAuth auth.resource (${String(auth.resource)}) must match server url (${cfg.url})`,
-            );
-          }
-          const scopes = auth.defaultScopes;
-          if (
-            !Array.isArray(scopes) ||
-            scopes.length !== EXPECTED_OAUTH_SCOPES.length ||
-            !EXPECTED_OAUTH_SCOPES.every((scope, idx) => scopes[idx] === scope)
-          ) {
-            errors.push(
-              `OpenAI OAuth auth.defaultScopes must equal [${EXPECTED_OAUTH_SCOPES.join(", ")}]`,
-            );
-          }
-          const client = auth.client as Record<string, unknown> | undefined;
-          const mode = client?.mode;
-          if (mode !== "cimd" && mode !== "dcr" && mode !== "provided") {
-            errors.push(`OpenAI OAuth client.mode must be cimd, dcr, or provided (got ${String(mode)})`);
-          }
-          if (mode === "cimd" && Object.keys(client ?? {}).length !== 1) {
-            errors.push("OpenAI OAuth client object for cimd must contain only mode");
-          }
-          if (mode === "dcr" && !isValidHttpsUrl(auth.registrationUrl, 2048)) {
-            errors.push("OpenAI OAuth dcr mode requires HTTPS registrationUrl");
-          }
-          if ("clientSecret" in (client ?? {}) || "client_secret" in (client ?? {})) {
-            errors.push("Never include OAuth client secrets in mcp.json");
-          }
-        }
-      }
-    }
-  }
-
-  // Collect staged files & directories safely (rejecting symlinks and forbidden system entries)
+  // Validate stageDir root BEFORE traversing any files inside it (rejecting symlinks & non-dirs)
   const stageRelMap = new Map<string, string>();
   const stageDirs = new Set<string>();
   let stageExists = false;
@@ -732,157 +581,432 @@ export function validateOpenaiPlugin(
     errors.push(`Missing OpenAI stage directory: ${stageDir} (run bun run build:openai first)`);
   }
 
-  // Validate ZIP archive integrity and exact parity with stageDir
-  if (!existsSync(zipPath)) {
-    errors.push(`Missing OpenAI ZIP archive: ${zipPath} (run bun run build:openai first)`);
-  } else {
-    const zipStat = lstatSync(zipPath);
-    if (zipStat.isSymbolicLink() || !zipStat.isFile()) {
-      errors.push(`OpenAI ZIP archive must be a regular file (no symlinks): ${zipPath}`);
-    } else if (zipStat.size === 0 || zipStat.size > 100 * 1024 * 1024) {
-      errors.push(`OpenAI ZIP archive size out of bounds: ${zipStat.size} bytes`);
-    }
-    const listProc = Bun.spawnSync(["unzip", "-Z1", zipPath], {
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    if (listProc.exitCode !== 0) {
-      errors.push(`Failed to inspect ZIP archive: ${listProc.stderr.toString()}`);
-    } else {
-      const members = listProc.stdout
-        .toString()
-        .split(/\r?\n/)
-        .filter((line) => line.length > 0);
-      if (!members.includes("plugin.json")) {
-        errors.push("OpenAI ZIP must contain plugin.json at archive root");
+  if (stageExists) {
+    const manifest = parseJsonFile(join(stageDir, "plugin.json"), errors);
+    if (manifest) {
+      if (manifest.$schema !== "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json") {
+        errors.push(`OpenAI plugin.json must declare Agent Plugins 1.0.0 schema`);
       }
-      if (!members.includes("mcp.json")) {
-        errors.push("OpenAI ZIP must contain mcp.json at archive root");
+      const name = manifest.name;
+      if (typeof name !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(name)) {
+        errors.push(`Invalid OpenAI package name: ${String(name)}`);
       }
-      let unsafeMember = false;
-      const seenMembers = new Set<string>();
-      for (const member of members) {
-        const normalizedMember = member.replace(/\/+$/, "");
-        const rawSegments = normalizedMember.split("/");
-        if (
-          member.includes("\\") ||
-          member.startsWith("/") ||
-          member.includes("//") ||
-          rawSegments.some((seg) => seg === "." || seg === "..")
-        ) {
-          errors.push(`Invalid ZIP member path: ${member}`);
-          unsafeMember = true;
-        }
-        if (normalizedMember.length > 0) {
-          if (seenMembers.has(normalizedMember)) {
-            errors.push(`Duplicate ZIP member path: ${member}`);
-            unsafeMember = true;
-          }
-          seenMembers.add(normalizedMember);
-        }
-        if (hasForbiddenSystemSegment(member)) {
-          errors.push(`Forbidden system file inside ZIP: ${member}`);
-        }
+      if (
+        typeof manifest.version !== "string" ||
+        manifest.version.length > 64 ||
+        !SEMVER_PATTERN.test(manifest.version)
+      ) {
+        errors.push(`Invalid OpenAI semver version: ${String(manifest.version)}`);
+      }
+      if (
+        typeof manifest.description !== "string" ||
+        manifest.description.trim().length === 0 ||
+        manifest.description.length > 1024
+      ) {
+        errors.push("OpenAI plugin.json description must be 1..1024 chars");
+      }
+      const author = isPlainObject(manifest.author) ? manifest.author : undefined;
+      if (!author || typeof author.name !== "string" || author.name.trim().length === 0) {
+        errors.push("OpenAI plugin.json author.name is required");
+      }
+      if (author?.url !== undefined && !isValidHttpsUrl(author.url, 2048)) {
+        errors.push("OpenAI plugin.json author.url must be HTTPS");
       }
 
-      // Inspect ZIP entry modes BEFORE extraction so symlinks/special files never touch disk
-      const infoProc = Bun.spawnSync(["unzip", "-Z", "-s", zipPath], {
-        stdout: "pipe",
-        stderr: "pipe",
-      });
-      if (infoProc.exitCode !== 0) {
-        errors.push(`Failed to inspect ZIP metadata: ${infoProc.stderr.toString()}`);
-        unsafeMember = true;
+      const manifestExtensions = isPlainObject(manifest.extensions)
+        ? manifest.extensions
+        : undefined;
+      const openaiExt = isPlainObject(manifestExtensions?.["com.openai"])
+        ? manifestExtensions["com.openai"]
+        : undefined;
+      if (!openaiExt) {
+        errors.push('OpenAI plugin.json must include extensions["com.openai"]');
       } else {
-        const entryLinePattern =
-          /^([?dl\-cbps][rwxstSTa-]{6,9})\s+\d+\.\d+\s+\S+\s+\d+\s+\S+\s+\S+\s+\S+\s+\S+\s+(.+)$/;
-        let parsedEntries = 0;
-        for (const line of infoProc.stdout.toString().split(/\r?\n/)) {
-          const match = line.match(entryLinePattern);
-          if (!match) continue;
-          parsedEntries += 1;
-          const mode = match[1] ?? "";
-          const member = match[2] ?? "";
-          if (mode.startsWith("l")) {
-            errors.push(`Symlinks are forbidden inside OpenAI ZIP: ${member}`);
-            unsafeMember = true;
-          } else if (!mode.startsWith("-") && !mode.startsWith("d") && !mode.startsWith("?")) {
-            errors.push(`Unsupported special file inside OpenAI ZIP (${mode}): ${member}`);
-            unsafeMember = true;
-          }
+        if ("hooks" in openaiExt) {
+          errors.push("Public OpenAI directory submissions must not include lifecycle hooks");
         }
-        if (parsedEntries !== members.length) {
-          errors.push(
-            `Failed to parse all ZIP metadata entries (parsed ${parsedEntries} of ${members.length})`,
-          );
-          unsafeMember = true;
+        if ("apps" in openaiExt) {
+          errors.push("Public OpenAI directory submissions must not include apps/.app.json references");
         }
-      }
-
-      if (!unsafeMember) {
-        const extractDir = mkdtempSync(join(tmpdir(), "adetx-zip-verify-"));
-        try {
-          const extractProc = Bun.spawnSync(
-            ["unzip", "-qq", "-o", zipPath, "-d", extractDir],
-            { stdout: "pipe", stderr: "pipe" },
-          );
-          if (extractProc.exitCode !== 0) {
+        if (openaiExt.onboardingSkill !== undefined) {
+          const relSkill = parseStrictRelativePluginPath(openaiExt.onboardingSkill);
+          if (!relSkill) {
             errors.push(
-              `Failed to extract ZIP archive: ${extractProc.stderr.toString()}`,
+              `onboardingSkill must be a ./-prefixed relative path without traversal: ${String(openaiExt.onboardingSkill)}`,
+            );
+          } else if (hasSymlinkSegment(stageDir, relSkill)) {
+            errors.push(
+              `onboardingSkill target must be a regular file inside package: ${String(openaiExt.onboardingSkill)}`,
             );
           } else {
-            const zipFiles = walkFiles(extractDir);
-            const zipRelMap = new Map<string, string>();
-            for (const full of zipFiles) {
-              const rel = relative(extractDir, full).replace(/\\/g, "/");
+            const full = join(stageDir, relSkill);
+            let ok = false;
+            try {
               const st = lstatSync(full);
-              if (st.isSymbolicLink()) {
-                errors.push(`Symlinks are forbidden inside OpenAI ZIP: ${rel}`);
-                continue;
-              }
-              if (!st.isFile()) {
-                errors.push(`Non-regular file forbidden inside OpenAI ZIP: ${rel}`);
-                continue;
-              }
-              zipRelMap.set(rel, full);
+              ok = !st.isSymbolicLink() && st.isFile();
+            } catch {
+              ok = false;
             }
-            const zipDirs = new Set(
-              walkDirs(extractDir).map((full) =>
-                relative(extractDir, full).replace(/\\/g, "/"),
-              ),
-            );
-            if (stageExists) {
-              for (const [rel, stageFull] of stageRelMap) {
-                const zipFull = zipRelMap.get(rel);
-                if (!zipFull) {
-                  errors.push(`OpenAI ZIP missing staged file: ${rel}`);
-                  continue;
-                }
-                if (Buffer.compare(readFileSync(zipFull), readFileSync(stageFull)) !== 0) {
-                  errors.push(
-                    `OpenAI ZIP file content differs from staged file: ${rel}`,
-                  );
-                }
+            if (!ok) {
+              errors.push(
+                `onboardingSkill target must be a regular file inside package: ${String(openaiExt.onboardingSkill)}`,
+              );
+            }
+          }
+        }
+
+        const iface = isPlainObject(openaiExt.interface)
+          ? openaiExt.interface
+          : undefined;
+        if (!iface) {
+          errors.push('extensions["com.openai"].interface is required');
+        } else {
+          const checkSingleLine = (field: string, maxLen: number) => {
+            const v = iface[field];
+            if (typeof v !== "string" || v.trim().length === 0 || v.includes("\n") || v.includes("\r") || v.length > maxLen) {
+              errors.push(`interface.${field} must be non-empty single-line <= ${maxLen} chars (got ${typeof v === "string" ? v.length : typeof v})`);
+            }
+          };
+          checkSingleLine("displayName", 30);
+          checkSingleLine("shortDescription", 30);
+          checkSingleLine("developerName", 80);
+
+          if (
+            typeof iface.longDescription !== "string" ||
+            iface.longDescription.trim().length === 0 ||
+            iface.longDescription.length > 4000
+          ) {
+            errors.push("interface.longDescription must be 1..4000 chars");
+          }
+          if (
+            typeof iface.category !== "string" ||
+            !OPENAI_SUPPORTED_CATEGORIES.has(iface.category)
+          ) {
+            errors.push(`Unsupported OpenAI category: ${String(iface.category)}`);
+          }
+          if (iface.capabilities !== undefined) {
+            if (!Array.isArray(iface.capabilities)) {
+              errors.push("interface.capabilities must be an array of strings");
+            } else {
+              if (iface.capabilities.length > 20) {
+                errors.push("interface.capabilities must have <= 20 entries");
               }
-              for (const rel of zipRelMap.keys()) {
-                if (!stageRelMap.has(rel)) {
-                  errors.push(`OpenAI ZIP contains unexpected extra file: ${rel}`);
-                }
-              }
-              for (const dir of stageDirs) {
-                if (!zipDirs.has(dir)) {
-                  errors.push(`OpenAI ZIP missing staged directory: ${dir}`);
-                }
-              }
-              for (const dir of zipDirs) {
-                if (!stageDirs.has(dir)) {
-                  errors.push(`OpenAI ZIP contains unexpected extra directory: ${dir}`);
+              for (const cap of iface.capabilities) {
+                if (
+                  typeof cap !== "string" ||
+                  cap.trim().length === 0 ||
+                  cap.includes("\n") ||
+                  cap.includes("\r") ||
+                  cap.length > 120
+                ) {
+                  errors.push(`Invalid capability entry: ${String(cap)}`);
                 }
               }
             }
           }
-        } finally {
-          rmSync(extractDir, { recursive: true, force: true });
+          for (const urlField of ["websiteURL", "privacyPolicyURL", "termsOfServiceURL", "supportURL"]) {
+            if (!isValidHttpsUrl(iface[urlField], 1024)) {
+              errors.push(`interface.${urlField} must be a valid HTTPS URL <= 1024 chars`);
+            }
+          }
+          if (iface.defaultPrompt !== undefined) {
+            if (!Array.isArray(iface.defaultPrompt)) {
+              errors.push("interface.defaultPrompt must be an array of strings");
+            } else {
+              if (iface.defaultPrompt.length > 3) {
+                errors.push("interface.defaultPrompt must have <= 3 prompts");
+              }
+              const seen = new Set<string>();
+              for (const prompt of iface.defaultPrompt) {
+                if (
+                  typeof prompt !== "string" ||
+                  prompt.trim().length === 0 ||
+                  prompt.includes("\n") ||
+                  prompt.includes("\r") ||
+                  prompt.length > 128 ||
+                  /@\w+/.test(prompt)
+                ) {
+                  errors.push(`Invalid defaultPrompt entry: ${String(prompt)}`);
+                } else {
+                  const norm = prompt.normalize("NFKC").replace(/\s+/g, " ").trim().toLowerCase();
+                  if (seen.has(norm)) {
+                    errors.push(`Duplicate defaultPrompt entry: ${prompt}`);
+                  }
+                  seen.add(norm);
+                }
+              }
+            }
+          }
+          if (iface.brandColor !== undefined) {
+            if (
+              typeof iface.brandColor !== "string" ||
+              !/^#[0-9A-Fa-f]{6}$/.test(iface.brandColor)
+            ) {
+              errors.push(
+                `interface.brandColor must be 6-digit hex: ${String(iface.brandColor)}`,
+              );
+            } else if (contrastRatio(iface.brandColor, "#FFFFFF") < 2.0) {
+              errors.push(`interface.brandColor contrast against #FFFFFF must be >= 2:1`);
+            }
+          }
+          if (iface.brandColorDark !== undefined) {
+            if (
+              typeof iface.brandColorDark !== "string" ||
+              !/^#[0-9A-Fa-f]{6}$/.test(iface.brandColorDark)
+            ) {
+              errors.push(
+                `interface.brandColorDark must be 6-digit hex: ${String(iface.brandColorDark)}`,
+              );
+            } else if (contrastRatio(iface.brandColorDark, "#212121") < 2.0) {
+              errors.push(`interface.brandColorDark contrast against #212121 must be >= 2:1`);
+            }
+          }
+          const referencedAssets = new Set<string>();
+          for (const iconField of ["composerIcon", "logo"]) {
+            const relPath = iface[iconField];
+            const normalizedRel = parseStrictRelativePluginPath(relPath);
+            if (!normalizedRel) {
+              errors.push(
+                `interface.${iconField} must be a ./-prefixed relative path without traversal`,
+              );
+              continue;
+            }
+            referencedAssets.add(normalizedRel);
+            if (hasSymlinkSegment(stageDir, normalizedRel)) {
+              errors.push(
+                `interface.${iconField} must be a regular file (no symlinks): ${String(relPath)}`,
+              );
+              continue;
+            }
+            const full = join(stageDir, normalizedRel);
+            let iconStat: ReturnType<typeof lstatSync>;
+            try {
+              iconStat = lstatSync(full);
+            } catch {
+              errors.push(`interface.${iconField} file missing: ${String(relPath)}`);
+              continue;
+            }
+            if (iconStat.isSymbolicLink() || !iconStat.isFile()) {
+              errors.push(
+                `interface.${iconField} must be a regular file (no symlinks): ${String(relPath)}`,
+              );
+              continue;
+            }
+            if (iconStat.size > 5 * 1024 * 1024) {
+              errors.push(`interface.${iconField} exceeds 5 MiB limit`);
+            }
+            if (extname(full).toLowerCase() !== ".png") {
+              errors.push(
+                `interface.${iconField} must be a PNG file (.png): ${String(relPath)}`,
+              );
+            } else {
+              const dims = readPngDimensions(full);
+              if (!dims) {
+                errors.push(`interface.${iconField} is not a valid PNG: ${String(relPath)}`);
+              } else if (dims.width !== dims.height || dims.width < 48 || dims.width > 4096) {
+                errors.push(
+                  `interface.${iconField} must be square 48..4096px (got ${dims.width}x${dims.height})`,
+                );
+              }
+            }
+          }
+          const assetsDir = join(stageDir, "assets");
+          let assetsDirStat: ReturnType<typeof lstatSync> | null = null;
+          try {
+            assetsDirStat = lstatSync(assetsDir);
+          } catch {
+            assetsDirStat = null;
+          }
+          if (assetsDirStat) {
+            if (assetsDirStat.isSymbolicLink() || !assetsDirStat.isDirectory()) {
+              errors.push("OpenAI package assets/ must be a regular directory (no symlinks)");
+            } else {
+              for (const assetFile of walkFiles(assetsDir)) {
+                const relAsset = relative(stageDir, assetFile).replace(/\\/g, "/");
+                if (lstatSync(assetFile).isSymbolicLink()) {
+                  errors.push(`Symlinks are forbidden in OpenAI package assets: ${relAsset}`);
+                  continue;
+                }
+                if (!referencedAssets.has(relAsset)) {
+                  errors.push(`Unreferenced asset file in OpenAI package: ${relAsset}`);
+                }
+              }
+            }
+          }
+        }
+      }
+
+      validateSkillsDir(
+        join(stageDir, "skills"),
+        typeof manifest.name === "string" ? manifest.name : "adetx",
+        errors,
+      );
+    }
+
+    // Validate mcp.json
+    const mcp = parseJsonFile(join(stageDir, "mcp.json"), errors);
+    if (mcp) {
+      if (mcp.$schema !== "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json") {
+        errors.push("OpenAI mcp.json must declare Agent Plugins 1.0.0 MCP schema");
+      }
+      const servers = mcp.mcpServers;
+      if (!isPlainObject(servers) || Object.keys(servers).length !== 1) {
+        errors.push("OpenAI mcp.json must declare exactly one remote MCP server");
+      } else {
+        for (const [serverName, cfg] of Object.entries(servers)) {
+          if (!isPlainObject(cfg)) {
+            errors.push(`OpenAI mcp.json server ${serverName} configuration must be an object`);
+            continue;
+          }
+          if (cfg.type !== "streamable-http") {
+            errors.push(`OpenAI mcp.json server ${serverName} must use type "streamable-http"`);
+          }
+          if (!isValidHttpsUrl(cfg.url, 2048)) {
+            errors.push(`OpenAI mcp.json server ${serverName} url must be HTTPS`);
+          }
+          const cfgExt = isPlainObject(cfg.extensions) ? cfg.extensions : undefined;
+          const cfgOpenai = isPlainObject(cfgExt?.["com.openai"])
+            ? cfgExt["com.openai"]
+            : undefined;
+          const auth = isPlainObject(cfgOpenai?.auth) ? cfgOpenai.auth : undefined;
+          if (!auth || (auth.type !== "oauth" && auth.type !== "mixed" && auth.type !== "none")) {
+            errors.push(`OpenAI mcp.json server ${serverName} missing valid extensions["com.openai"].auth.type`);
+          } else if (auth.type === "oauth" || auth.type === "mixed") {
+            if (!isValidHttpsUrl(auth.authorizationUrl, 2048)) {
+              errors.push("OpenAI OAuth auth.authorizationUrl must be HTTPS");
+            }
+            if (!isValidHttpsUrl(auth.tokenUrl, 2048)) {
+              errors.push("OpenAI OAuth auth.tokenUrl must be HTTPS");
+            }
+            if (!isValidHttpsUrl(auth.resource, 2048)) {
+              errors.push("OpenAI OAuth auth.resource must be HTTPS");
+            } else if (typeof cfg.url === "string" && auth.resource !== cfg.url) {
+              errors.push(
+                `OpenAI OAuth auth.resource (${String(auth.resource)}) must match server url (${cfg.url})`,
+              );
+            }
+            const scopes = auth.defaultScopes;
+            if (
+              !Array.isArray(scopes) ||
+              scopes.length !== EXPECTED_OAUTH_SCOPES.length ||
+              !EXPECTED_OAUTH_SCOPES.every((scope, idx) => scopes[idx] === scope)
+            ) {
+              errors.push(
+                `OpenAI OAuth auth.defaultScopes must equal [${EXPECTED_OAUTH_SCOPES.join(", ")}]`,
+              );
+            }
+            const client = isPlainObject(auth.client) ? auth.client : undefined;
+            const mode = client?.mode;
+            if (!client || (mode !== "cimd" && mode !== "dcr" && mode !== "provided")) {
+              errors.push(`OpenAI OAuth client.mode must be cimd, dcr, or provided (got ${String(mode)})`);
+            } else {
+              if (mode === "cimd" && Object.keys(client).length !== 1) {
+                errors.push("OpenAI OAuth client object for cimd must contain only mode");
+              }
+              if (mode === "dcr" && !isValidHttpsUrl(auth.registrationUrl, 2048)) {
+                errors.push("OpenAI OAuth dcr mode requires HTTPS registrationUrl");
+              }
+              if ("clientSecret" in client || "client_secret" in client) {
+                errors.push("Never include OAuth client secrets in mcp.json");
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Validate ZIP archive integrity and exact parity with stageDir in-memory (no disk extraction)
+  let zipStat: ReturnType<typeof lstatSync> | null = null;
+  try {
+    zipStat = lstatSync(zipPath);
+  } catch {
+    errors.push(`Missing OpenAI ZIP archive: ${zipPath} (run bun run build:openai first)`);
+  }
+  if (zipStat) {
+    if (zipStat.isSymbolicLink() || !zipStat.isFile()) {
+      errors.push(`OpenAI ZIP archive must be a regular file (no symlinks): ${zipPath}`);
+    } else if (zipStat.size === 0 || zipStat.size > MAX_ZIP_FILE_BYTES) {
+      errors.push(`OpenAI ZIP archive size out of bounds: ${zipStat.size} bytes`);
+    } else {
+      const zipBuf = readFileSync(zipPath);
+      const parsed = parseAndVerifyZipBuffer(zipBuf, {
+        maxEntries: MAX_ZIP_ENTRIES,
+        maxUncompressedBytes: MAX_ZIP_UNCOMPRESSED_BYTES,
+      });
+      errors.push(...parsed.errors);
+
+      if (parsed.entries.length > 0 || parsed.errors.length === 0) {
+        const hasPluginJson = parsed.entries.some(
+          (entry) => entry.name === "plugin.json" && entry.kind === "file",
+        );
+        const hasMcpJson = parsed.entries.some(
+          (entry) => entry.name === "mcp.json" && entry.kind === "file",
+        );
+        if (!hasPluginJson) {
+          errors.push("OpenAI ZIP must contain plugin.json at archive root");
+        }
+        if (!hasMcpJson) {
+          errors.push("OpenAI ZIP must contain mcp.json at archive root");
+        }
+
+        let unsafeMember = parsed.unsafe;
+        const seenMembers = new Set<string>();
+        for (const entry of parsed.entries) {
+          const member = entry.name;
+          const normalizedMember = member.replace(/\/+$/, "");
+          const rawSegments = normalizedMember.split("/");
+          if (
+            normalizedMember.length === 0 ||
+            member.includes("\0") ||
+            member.includes("\\") ||
+            member.startsWith("/") ||
+            member.includes("//") ||
+            rawSegments.some((seg) => seg === "." || seg === "..")
+          ) {
+            errors.push(`Invalid ZIP member path: ${member}`);
+            unsafeMember = true;
+          }
+          if (normalizedMember.length > 0) {
+            if (seenMembers.has(normalizedMember)) {
+              errors.push(`Duplicate ZIP member path: ${member}`);
+              unsafeMember = true;
+            }
+            seenMembers.add(normalizedMember);
+          }
+          if (hasForbiddenSystemSegment(member)) {
+            errors.push(`Forbidden system file inside ZIP: ${member}`);
+          }
+        }
+
+        if (!unsafeMember && stageExists) {
+          for (const [rel, stageFull] of stageRelMap) {
+            const zipData = parsed.files.get(rel);
+            if (!zipData) {
+              errors.push(`OpenAI ZIP missing staged file: ${rel}`);
+              continue;
+            }
+            if (Buffer.compare(zipData, readFileSync(stageFull)) !== 0) {
+              errors.push(
+                `OpenAI ZIP file content differs from staged file: ${rel}`,
+              );
+            }
+          }
+          for (const rel of parsed.files.keys()) {
+            if (!stageRelMap.has(rel)) {
+              errors.push(`OpenAI ZIP contains unexpected extra file: ${rel}`);
+            }
+          }
+          for (const dir of stageDirs) {
+            if (!parsed.dirs.has(dir)) {
+              errors.push(`OpenAI ZIP missing staged directory: ${dir}`);
+            }
+          }
+          for (const dir of parsed.dirs) {
+            if (!stageDirs.has(dir)) {
+              errors.push(`OpenAI ZIP contains unexpected extra directory: ${dir}`);
+            }
+          }
         }
       }
     }
@@ -931,20 +1055,14 @@ export function validateCrossManifestConsistency(
   }
 
   if (claudeMcp && openaiMcp) {
-    const claudeServers = claudeMcp.mcpServers as
-      | Record<string, Record<string, unknown>>
-      | undefined;
-    const openaiServers = openaiMcp.mcpServers as
-      | Record<string, Record<string, unknown>>
-      | undefined;
-    const claudeKeys =
-      claudeServers && typeof claudeServers === "object" && !Array.isArray(claudeServers)
-        ? Object.keys(claudeServers).sort()
-        : [];
-    const openaiKeys =
-      openaiServers && typeof openaiServers === "object" && !Array.isArray(openaiServers)
-        ? Object.keys(openaiServers).sort()
-        : [];
+    const claudeServers = isPlainObject(claudeMcp.mcpServers)
+      ? claudeMcp.mcpServers
+      : undefined;
+    const openaiServers = isPlainObject(openaiMcp.mcpServers)
+      ? openaiMcp.mcpServers
+      : undefined;
+    const claudeKeys = claudeServers ? Object.keys(claudeServers).sort() : [];
+    const openaiKeys = openaiServers ? Object.keys(openaiServers).sort() : [];
 
     if (claudeKeys.length === 0 || openaiKeys.length === 0) {
       errors.push(
@@ -956,14 +1074,38 @@ export function validateCrossManifestConsistency(
       );
     } else {
       for (const serverKey of claudeKeys) {
-        const claudeUrl = claudeServers?.[serverKey]?.url;
-        const openaiServer = openaiServers?.[serverKey];
-        const openaiUrl = openaiServer?.url;
-        const openaiAuth = (
-          (openaiServer?.extensions as Record<string, unknown> | undefined)?.[
-            "com.openai"
-          ] as Record<string, unknown> | undefined
-        )?.auth as Record<string, unknown> | undefined;
+        const rawClaudeServer = claudeServers?.[serverKey];
+        const rawOpenaiServer = openaiServers?.[serverKey];
+        const claudeServer = isPlainObject(rawClaudeServer)
+          ? rawClaudeServer
+          : undefined;
+        const openaiServer = isPlainObject(rawOpenaiServer)
+          ? rawOpenaiServer
+          : undefined;
+
+        if (!claudeServer) {
+          errors.push(
+            `Claude .mcp.json server "${serverKey}" configuration must be an object`,
+          );
+        }
+        if (!openaiServer) {
+          errors.push(
+            `OpenAI mcp.json server "${serverKey}" configuration must be an object`,
+          );
+        }
+        if (!claudeServer || !openaiServer) continue;
+
+        const claudeUrl = claudeServer.url;
+        const openaiUrl = openaiServer.url;
+        const openaiExt = isPlainObject(openaiServer.extensions)
+          ? openaiServer.extensions
+          : undefined;
+        const openaiCom = isPlainObject(openaiExt?.["com.openai"])
+          ? openaiExt["com.openai"]
+          : undefined;
+        const openaiAuth = isPlainObject(openaiCom?.auth)
+          ? openaiCom.auth
+          : undefined;
 
         if (typeof claudeUrl !== "string" || claudeUrl.trim().length === 0) {
           errors.push(`Claude .mcp.json server "${serverKey}" missing string url`);
@@ -980,7 +1122,7 @@ export function validateCrossManifestConsistency(
             `MCP server URL mismatch for "${serverKey}" between Claude (${claudeUrl}) and OpenAI (${openaiUrl})`,
           );
         }
-        if (!openaiAuth || typeof openaiAuth !== "object") {
+        if (!openaiAuth) {
           errors.push(
             `OpenAI mcp.json server "${serverKey}" missing extensions["com.openai"].auth`,
           );
@@ -1034,13 +1176,15 @@ export function validateOpenaiStageFreshness(
     }
   };
   const registerExpectedFile = (relDest: string, srcFull: string) => {
-    if (!existsSync(srcFull)) {
+    let st: ReturnType<typeof lstatSync>;
+    try {
+      st = lstatSync(srcFull);
+    } catch {
       errors.push(`Missing source file required for OpenAI package: ${srcFull}`);
       return;
     }
-    const st = lstatSync(srcFull);
     if (st.isSymbolicLink() || !st.isFile()) {
-      errors.push(`Source file for OpenAI package must be a regular file: ${srcFull}`);
+      errors.push(`Source file for OpenAI package must be a regular file (no symlinks): ${srcFull}`);
       return;
     }
     expectedFiles.set(relDest, srcFull);
@@ -1052,14 +1196,17 @@ export function validateOpenaiStageFreshness(
   registerExpectedFile("mcp.json", join(openaiSourceDir, "mcp.json"));
   registerExpectedFile("LICENSE", join(repoRoot, "LICENSE"));
 
-  if (existsSync(pluginJsonSource)) {
+  if (expectedFiles.has("plugin.json")) {
     try {
       const resolvedOpenaiSource = resolve(openaiSourceDir);
       for (const relAsset of collectReferencedOpenaiAssets(pluginJsonSource)) {
         const srcFull = resolve(resolvedOpenaiSource, relAsset);
-        const relCheck = relative(resolvedOpenaiSource, srcFull);
-        if (relCheck.startsWith("..") || isAbsolute(relCheck)) {
+        if (!isPathInsideRoot(resolvedOpenaiSource, srcFull)) {
           errors.push(`Referenced OpenAI asset escapes source directory: ${relAsset}`);
+          continue;
+        }
+        if (hasSymlinkSegment(resolvedOpenaiSource, relAsset)) {
+          errors.push(`Referenced OpenAI asset must not traverse symlinks: ${relAsset}`);
           continue;
         }
         registerExpectedFile(relAsset, srcFull);
@@ -1072,9 +1219,18 @@ export function validateOpenaiStageFreshness(
   }
 
   const sourceSkillsDir = join(claudePluginDir, "skills");
-  if (!existsSync(sourceSkillsDir) || !statSync(sourceSkillsDir).isDirectory()) {
+  let sourceSkillsValid = false;
+  try {
+    const skillsStat = lstatSync(sourceSkillsDir);
+    if (skillsStat.isSymbolicLink() || !skillsStat.isDirectory()) {
+      errors.push(`Source skills directory must be a regular directory (no symlinks): ${sourceSkillsDir}`);
+    } else {
+      sourceSkillsValid = true;
+    }
+  } catch {
     errors.push(`Missing source skills directory: ${sourceSkillsDir}`);
-  } else {
+  }
+  if (sourceSkillsValid) {
     expectedDirs.add("skills");
     for (const fullDir of walkDirs(sourceSkillsDir)) {
       const relDir = relative(sourceSkillsDir, fullDir).replace(/\\/g, "/");

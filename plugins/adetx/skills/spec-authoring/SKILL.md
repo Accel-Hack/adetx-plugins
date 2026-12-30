@@ -15,13 +15,13 @@ Author clear, verifiable, and maintainable Jiku specifications in ADeT X by stru
 ## 1. Load Context and Decisions First
 
 - Inspect existing structure with `list_spec_groups` and `search_specs` so new pages follow established `spec_key` prefixes, group keys, constitution rules (`type = constitution`), and glossary terminology (`type = glossary`).
-- When promoting a confirmed issue decision into specifications, call `get_issue` (and `list_decisions` when checking cross-cutting rules) to carry forward `decision_summary`, `decision_rejected`, `decision_spec_impact`, and agreed issue worksheets (`sheets`) as the baseline.
+- When promoting a confirmed issue decision into specifications, call `get_issue` (and `list_decisions` when checking project-wide rules) to carry forward `decision.summary`, `decision.rejected`, `decision.specImpact`, and agreed issue worksheets (`sheets`) as the baseline.
 - When editing an existing page, call `get_spec_bundle` (use `outline: true` first on large pages, then `block_ids` to read only needed blocks, or `include_jiku: true` for canonical Jiku text) or `get_branch` to obtain the current `page_version`.
 
 ## 2. Design Page Hierarchy and Metadata
 
 - **Page granularity**: Put overviews, flows, and cross-page indexes in parent pages; put individual screens, APIs, jobs, or operations in child pages.
-- **Stable `spec_key`**: One-level unique immutable key per project (letters, digits, hyphens, underscores; never `/`). Prefix keys by domain or document type when importing or scaling (for example, `auth-login`, `billing-invoice`).
+- **Stable `spec_key`**: One-level unique immutable key per project (starts with an ASCII letter; letters, digits, hyphens, underscores; never `/`). Prefix keys by domain or document type when importing or scaling (for example, `auth-login`, `billing-invoice`).
 - **Groups vs. hierarchy**:
   - Use `group_key` to categorize pages into document groups (up to 2 levels via `parent_group_key`).
   - Use `parent_key` and `sort_order` to define chapter numbering and breadcrumbs.
