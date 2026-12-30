@@ -15,13 +15,13 @@ Author clear, verifiable, and maintainable Jiku specifications in ADeT X by stru
 ## 1. Load Context and Decisions First
 
 - Inspect existing structure with `list_spec_groups` and `search_specs` so new pages follow established `spec_key` prefixes, group keys, constitution rules (`type = constitution`), and glossary terminology (`type = glossary`).
-- When promoting a confirmed issue decision into specifications, call `get_issue` (and `list_decisions` when checking cross-cutting rules) to carry forward `decision_summary`, `decision_rejected`, `decision_spec_impact`, and agreed issue worksheets (`sheets`) as the baseline.
+- When promoting a confirmed issue decision into specifications, call `get_issue` (and `list_decisions` when checking project-wide rules) to carry forward `decision.summary`, `decision.rejected`, `decision.specImpact`, and agreed issue worksheets (`sheets`) as the baseline.
 - When editing an existing page, call `get_spec_bundle` (use `outline: true` first on large pages, then `block_ids` to read only needed blocks, or `include_jiku: true` for canonical Jiku text) or `get_branch` to obtain the current `page_version`.
 
 ## 2. Design Page Hierarchy and Metadata
 
 - **Page granularity**: Put overviews, flows, and cross-page indexes in parent pages; put individual screens, APIs, jobs, or operations in child pages.
-- **Stable `spec_key`**: One-level unique immutable key per project (letters, digits, hyphens, underscores; never `/`). Prefix keys by domain or document type when importing or scaling (for example, `auth-login`, `billing-invoice`).
+- **Stable `spec_key`**: One-level unique immutable key per project (starts with an ASCII letter; letters, digits, hyphens, underscores; never `/`). Prefix keys by domain or document type when importing or scaling (for example, `auth-login`, `billing-invoice`).
 - **Groups vs. hierarchy**:
   - Use `group_key` to categorize pages into document groups (up to 2 levels via `parent_group_key`).
   - Use `parent_key` and `sort_order` to define chapter numbering and breadcrumbs.
@@ -37,17 +37,18 @@ Select blocks from the map below instead of dumping everything into `markdown`:
 | What you are specifying | Preferred block(s) | Key authoring guidance |
 | --- | --- | --- |
 | Business rules & branching logic | `decision_table` | Set `hit_policy` (`unique` / `first` / `any`) and `condition_domains.*` so conflicts and coverage gaps are checked automatically. |
-| Entity lifecycles & invariants | `state_transitions` | Use `mode = single` for 1 axis or `mode = multi` (`[axis #id]`, `[flag #id]`, `requires`, `[invariant]`) for multi-axis rules. |
+| Entity lifecycles & multi-axis rules | `state_transitions` | Use `mode = single` for 1 axis or `mode = multi` (`[axis #id]`, `[state]`, `[flag #id]`, and transition `requires`) for multi-axis rules. |
 | Authorization & RBAC | `permission_matrix` | Define `[role #id]` and `[action]` with explicit levels so role diffs and escalation checks work automatically. |
-| Acceptance examples & test cases | `acceptance_criteria` | Pair `[scenario]` (`given`/`when`/`then`) with executable `[case #id]` referencing `decision_table` blocks (`ref`). |
+| Acceptance examples & test cases | `acceptance_criteria` | Pair `[scenario]` (`given`/`when`/`then`, optional `ref` linking to `decision_table` or spec blocks) with executable `[case #id]` (`input.*`, `expected`, optional `requirement_ref`). |
 | UI fields & wireframes | `field_definitions` + `screen_layout` + `split_view` | Keep `field_definitions` as SSOT; reference field IDs in `screen_layout` (use `kind = custom` only for complex local regions) and pair via `split_view` (`display.link_by = field_id`). Use full `html` only when custom layout covers the whole screen. |
 | Screen navigation (small to 200+ screens) | `screen_flow` | Group screens with `[group #id]`, mark shared hubs `scope = shared`, classify non-UI transitions with `trigger`, and link pages via `to_ref`. |
 | Logical ER & physical DB schema | `data_model` | Use `mode = logical` (`[entity]`, `[relations]`) or `mode = physical` (`[group]`, `[table]`, `[index]`, `[fk]`). |
 | HTTP APIs, errors & events | `api_operation`, `error_definition`, `event_contract` | Use `description` (not `summary`) and at least one `[response "..."]` in `api_operation`. |
 | Cloud infra & environment deployment | `architecture` | Use `mode = logical` or `mode = environments` with built-in cloud/generic `service` icons and `transport` (`sync`/`async`/`event`/`dlq`). |
 | Batch jobs & data pipelines | `job_flow`, `data_flow` | Model schedules/DAGs/single batches in `job_flow`; model PII/stage transformations (`pipeline`) or ETL field mappings (`mapping`) in `data_flow`. |
-| Requirements, ADRs, trade-offs & open items | `requirements`, `decision_record`, `compare`, `open_questions`, `checklist` | Use `[req #id]` with `goal` (not `title`), record confirmed rationale/rejected options in `decision_record`, use `compare` (`do_dont` / `side_by_side` / `before_after`), and track tasks with `checklist` (`kind = todo` / `verify`). |
+| Requirements, ADRs, trade-offs, impact & open items | `requirements`, `decision_record`, `compare`, `impact_analysis`, `open_questions`, `checklist` | Use `[req #id]` with `goal` (not `title`), record confirmed rationale/rejected options in `decision_record`, capture change blast radius in `impact_analysis`, use `compare` (`do_dont` / `side_by_side` / `before_after`), and track tasks with `checklist` (`kind = todo` / `verify`). |
 | Procedures, handoffs, ops & SLOs | `use_case`, `swimlane`, `runbook`, `slo_targets`, `crud_matrix`, `config_definitions` | Link `slo_targets` alerts to `runbook_ref` and `error_definition` for operational traceability. |
+| Shared domain terminology | `glossary_items` | Define canonical project terms, aliases, and forbidden terms inside `type = glossary` pages so `get_spec_bundle` and Gatekeeper enforce terminology consistently. |
 | Embedded systems, files & reports | `embedded_diagram`, `record_layout`, `report_layout` | Use `embedded_diagram` (`timing`/`bits`/`execution`/`memory`/`communication`) for embedded design. |
 | Narrative, callouts, FAQs & visuals | `markdown`, `table`, `diagram`, `callout`, `disclosure`, `code_tabs`, `links`, `image` | Prefer structured blocks and built-in icons over raster images; keep uploaded images (`image` / `asset:`) to at most 5 per page when visual confirmation is essential. |
 

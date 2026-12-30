@@ -22,14 +22,14 @@ Address web review feedback cleanly so specification edits, deterministic checks
    - If a reviewer comment exposes an unconfirmed requirement trade-off rather than a clear fix, run a short `spec-grill` round with the user before editing.
    - For targeted block updates, prepare `patch_spec` operations against the exact immutable `block_id`.
    - For full-page rewrites (or edits touching `decision_table`, `state_transitions`, `permission_matrix`, or `acceptance_criteria`), validate with `validate_spec_jiku` and confirm zero `logic_checks` issues and no unintended behavioral regressions.
-4. **Commit fixes and resolve comments atomically**
-   - Call `patch_spec` or `add_change` with `resolve_comment_ids` listing only the comment IDs fully addressed by the change.
-   - Because validation failure rolls back both the document update and comment resolution, fix any reported errors and retry rather than resolving comments separately.
+4. **Commit fixes, reply, and resolve comments**
+   - When a comment requires a specification edit, call `patch_spec` or `add_change` with `resolve_comment_ids` listing only the comment IDs fully addressed by the change. Because validation failure rolls back both the document update and comment resolution, fix any reported errors and retry rather than resolving comments separately.
+   - When replying to a branch or change-request review thread, call `add_review_comment` with `parent_id` (and omit `spec_key`/`block_id`); when posting a follow-up note on an official specification block comment, call `add_review_comment` with `spec_key` and `block_id` instead of `parent_id`. For feedback that requires no specification edit (such as clarifications or already-satisfied items), post a reply/note via `add_review_comment` and close the thread individually with `resolve_review_comment`.
 5. **Refresh verification evidence and resubmit if needed**
    - If logic, contracts, or tests were updated, re-run `spec-verify` (including `record_verification_evidence`) so the latest branch revision carries fresh empirical proof.
    - Check the branch status with `get_branch` and call `submit_for_review` if the branch is ready for Admin approval, sharing the web review URL with the user.
 
 ## Safety rules
 
-- Never include a comment ID in `resolve_comment_ids` unless the corresponding feedback has actually been addressed in that commit.
+- Never include a comment ID in `resolve_comment_ids` or call `resolve_review_comment` unless the corresponding feedback has actually been addressed or explicitly clarified.
 - If a reviewer comment raises a design ambiguity rather than a clear fix, ask the user how to resolve it before modifying the specification.

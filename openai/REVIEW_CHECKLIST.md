@@ -108,7 +108,7 @@ Prepare a dedicated demo account in production (`https://adetx.cloud`) before su
 
 ---
 
-## 4. `destructiveHint: true` Tool Justifications (All 10 Tools)
+## 4. `destructiveHint: true` Tool Justifications (All 12 Tools)
 
 All remaining read-only and non-destructive tools explicitly declare `readOnlyHint`, `destructiveHint`, `idempotentHint`, and `openWorldHint` (`openWorldHint: false` because all operations are scoped strictly to the authenticated user's ADeT X workspace).
 
@@ -116,14 +116,16 @@ All remaining read-only and non-destructive tools explicitly declare `readOnlyHi
 | --- | --- | --- |
 | `delete_branch` | `destructiveHint: true`, `idempotentHint: false` | Soft-deletes a working branch so it is hidden from branch listings and version selectors (published history, tags, and merged change requests are preserved). Default branch, `main`, and branches involved in open change requests cannot be deleted. Requires `specs:stage` and Editor/Admin role. |
 | `delete_spec_group` | `destructiveHint: true`, `idempotentHint: false` | Stages removal of a specification group definition on an unapproved branch (takes effect on `main` only after Admin web approval; linked specification pages are retained as ungrouped rather than deleted). Requires `specs:stage` and Editor/Admin role. |
-| `delete_issue` | `destructiveHint: true`, `idempotentHint: false` | Permanently deletes an issue and its comments, worksheets, references, and links. Restricted to workspace Admins only (hidden from `tools/list` on single-project non-Admin connections). |
-| `delete_issue_sheet` | `destructiveHint: true`, `idempotentHint: false` | Permanently deletes a discussion worksheet and all of its revision history. Restricted to workspace Admins and rejected on `closed` issues. |
-| `delete_issue_reference` | `destructiveHint: true`, `idempotentHint: false` | Permanently deletes an attached reference material, all stored file revisions, and worksheet citations. Restricted to workspace Admins and rejected on `closed` issues. |
-| `delete_milestone` | `destructiveHint: true`, `idempotentHint: false` | Deletes a milestone while preserving all assigned issues (issues become unassigned). Restricted to workspace Admins only. |
-| `delete_minutes` | `destructiveHint: true`, `idempotentHint: false` | Deletes a meeting minute record and its structured items/spec links (created issues and spec branches are preserved). Restricted to workspace Admins only. |
-| `delete_reference` | `destructiveHint: true`, `idempotentHint: false` | Permanently deletes a project-level external reference material (`ref://`) and all stored file revisions and history. Restricted to workspace Admins only (hidden from `tools/list` on single-project non-Admin connections) and blocked with HTTP 409 whenever cited by any `main` or unapproved branch specification. |
+| `delete_issue` | `destructiveHint: true`, `idempotentHint: false` | Permanently deletes an issue and its comments, worksheets, references, and links. Restricted to workspace Admins only (hidden from `tools/list` on single-project and single-workspace non-Admin connections). |
+| `delete_issue_sheet` | `destructiveHint: true`, `idempotentHint: false` | Permanently deletes a discussion worksheet and all of its revision history. Restricted to workspace Admins only (hidden from `tools/list` on single-project and single-workspace non-Admin connections) and rejected on `closed` issues. |
+| `delete_issue_reference` | `destructiveHint: true`, `idempotentHint: false` | Permanently deletes an attached reference material, all stored file revisions, and worksheet citations. Restricted to workspace Admins only (hidden from `tools/list` on single-project and single-workspace non-Admin connections) and rejected on `closed` issues. |
+| `delete_milestone` | `destructiveHint: true`, `idempotentHint: false` | Deletes a milestone while preserving all assigned issues (issues become unassigned). Restricted to workspace Admins only (hidden from `tools/list` on single-project and single-workspace non-Admin connections). |
+| `delete_minutes` | `destructiveHint: true`, `idempotentHint: false` | Deletes a meeting minute record and its structured items/spec links (created issues and spec branches are preserved). Restricted to workspace Admins only (hidden from `tools/list` on single-project and single-workspace non-Admin connections). |
+| `delete_reference` | `destructiveHint: true`, `idempotentHint: false` | Permanently deletes a project-level external reference material (`ref://`) and all stored file revisions and history. Restricted to workspace Admins only (hidden from `tools/list` on single-project and single-workspace non-Admin connections) and blocked with HTTP 409 whenever cited by any `main` or unapproved branch specification. |
 | `upload_spec_asset` | `destructiveHint: true`, `idempotentHint: true` | Uploads an image for specification `image` blocks to R2 attachment storage. Marked `destructiveHint: true` because uploading an asset with an existing filename under the same `spec_key` overwrites the file without version history. |
 | `set_issue_specs` | `destructiveHint: true`, `idempotentHint: true` | When `specs` is supplied, replaces the entire array of specification links on an issue (and clears all links if given an empty array). Incremental `add_specs` / `remove_spec_keys` parameters are available for non-destructive edits. |
+| `update_minutes` | `destructiveHint: true`, `idempotentHint: false` | Updates a meeting minute record. Marked `destructiveHint: true` because supplying `items` replaces all unapplied structured items (and passing `items: []` permanently deletes all unapplied items), while `append_items` is non-idempotent. Prefer `append_items` for non-destructive additions and read current items via `get_minutes` before replacing. |
+| `update_reference_view` | `destructiveHint: true`, `idempotentHint: true` | Replaces a project-level external reference's structured text/table view in place without revision history (and clears it to `null` when passed an empty string `""`). Preserves the underlying stored file/URL revision; requires `specs:stage` and Editor/Admin role. |
 
 ---
 

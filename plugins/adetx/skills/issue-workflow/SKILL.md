@@ -23,7 +23,7 @@ Turn issues and meeting discussions in ADeT X into explicit, verifiable decision
 2. Attach external source files or live URLs with `upsert_issue_reference` (pass `expected_revision` equal to `latestVersion` when uploading a new revision).
 3. Save structured option comparisons, rules, or prototypes on the issue with `upsert_issue_sheet`:
    - Use `compare`, `decision_table`, `state_transitions`, `table`, or `checklist` blocks to capture concrete trade-offs and edge cases (link `source_reference_key` when derived from an attached reference).
-   - For interactive UX or flow evaluation, register Option A / Option B sheets using `type: "html"` with `interactive: true` (self-contained single HTML without external network calls, connected to Jiku rules via `window.adetx`) so stakeholders can compare side-by-side and vote.
+   - For interactive UX or flow evaluation, register Option A / Option B sheets using `block: { type: "html", interactive: true, source: "..." }` (self-contained single HTML without external network calls, connected to Jiku rules via `window.adetx`) so stakeholders can compare side-by-side and vote.
    - Always pass `expected_revision: 0` (or omit) on creation and the current `latestVersion` when revising an existing sheet. Remember that `closed` issues are locked.
 
 ### 3. Confirm the decision (`spec_ready` or `wont_do`) and promote to specs
@@ -46,4 +46,5 @@ Turn issues and meeting discussions in ADeT X into explicit, verifiable decision
 ## Safety rules
 
 - Prefer `add_specs` and `remove_spec_keys` over full-array replacement with `set_issue_specs`. Always read current links with `get_issue` and confirm with the user before replacing or clearing links via `set_issue_specs`.
+- Prefer `append_items` over full-array `items` replacement on `update_minutes` (passing `items: []` deletes all unapplied structured items); read current items via `get_minutes` and confirm before replacing.
 - Always confirm exact target keys/IDs with the user before calling Admin-only destructive tools: `delete_issue`, `delete_issue_sheet`, `delete_issue_reference`, `delete_milestone`, and `delete_minutes`.

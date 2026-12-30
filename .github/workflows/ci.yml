@@ -13,20 +13,36 @@ jobs:
   validate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: "1.4.3"
 
       - name: Build OpenAI ZIP, validate Claude & OpenAI packages, and run tests
         run: bun run check
 
+      - name: Verify release tag matches plugin manifest versions
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          EXPECTED="${TAG#v}"
+          CLAUDE_VER="$(bun -e 'const m = JSON.parse(await Bun.file("plugins/adetx/.claude-plugin/plugin.json").text()); console.log(m.version ?? "");')"
+          OPENAI_VER="$(bun -e 'const m = JSON.parse(await Bun.file("openai/plugin.json").text()); console.log(m.version ?? "");')"
+          if [ "$CLAUDE_VER" != "$EXPECTED" ] || [ "$OPENAI_VER" != "$EXPECTED" ]; then
+            echo "ERROR: Tag $TAG (expected $EXPECTED) does not match manifests (claude=$CLAUDE_VER, openai=$OPENAI_VER)" >&2
+            exit 1
+          fi
+
       - name: Generate SHA-256 checksum
-        run: sha256sum dist/adetx-openai-plugin.zip > dist/adetx-openai-plugin.zip.sha256
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum adetx-openai-plugin.zip > adetx-openai-plugin.zip.sha256)
 
       - name: Upload verified OpenAI plugin ZIP artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: adetx-openai-plugin-zip
           path: |
@@ -42,20 +58,40 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: adetx-openai-plugin-zip
           path: dist
+
+      - name: Verify downloaded ZIP checksum and manifest version match release tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum -c adetx-openai-plugin.zip.sha256)
+          EXPECTED="${TAG#v}"
+          ZIP_VER="$(unzip -p dist/adetx-openai-plugin.zip plugin.json | jq -r '.version // ""')"
+          if [ "$ZIP_VER" != "$EXPECTED" ]; then
+            echo "ERROR: Tag $TAG (expected $EXPECTED) does not match packaged ZIP plugin.json version ($ZIP_VER)" >&2
+            exit 1
+          fi
 
       - name: Publish GitHub Release with verified OpenAI plugin ZIP
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
+          set -euo pipefail
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" dist/adetx-openai-plugin.zip dist/adetx-openai-plugin.zip.sha256 --clobber
           else
-            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" dist/adetx-openai-plugin.zip dist/adetx-openai-plugin.zip.sha256 \
-              --title "ADeT X Official Plugins $TAG" \
+            CREATE_ARGS=(
+              --repo "$GITHUB_REPOSITORY"
+              --title "ADeT X Official Plugins $TAG"
               --generate-notes
+            )
+            if [[ "${TAG%%+*}" == *-* ]]; then
+              CREATE_ARGS+=(--prerelease)
+            fi
+            gh release create "$TAG" dist/adetx-openai-plugin.zip dist/adetx-openai-plugin.zip.sha256 "${CREATE_ARGS[@]}"
           fi
